@@ -1,0 +1,68 @@
+# Drug and laboratory name patterns (case-insensitive regular expressions) used by the
+# upstream MIMIC-IV extraction (run_upstream.R: extract_medications_v3, extract_creatinine).
+# Methodological constants only; no paths, no data.
+
+medications:
+  ptz_patterns:
+  - piperacillin
+  - tazobactam
+  - zosyn
+  - pip.tazo
+  - piptazo
+  - pip/tazo
+  carbapenem_patterns:
+  - meropenem
+  - imipenem
+  - cilastatin
+  - doripenem
+  - ertapenem
+  carbapenem_primary_exclude_erta: yes
+  vanco_patterns:
+  - vancomycin
+  - vanco
+  aminoglycoside_patterns:
+  - gentamicin
+  - tobramycin
+  - amikacin
+  other_nephrotoxins:
+  - amphotericin
+  - colistin
+  - polymyxin
+  - acyclovir
+  - tacrolimus
+  - cyclosporine
+  - furosemide
+  - bumetanide
+  - torsemide
+  cefepime_patterns: cefepime
+  ceftazidime_patterns: ceftazidime
+  aztreonam_patterns: aztreonam
+  acei_arb_patterns:
+  - lisinopril
+  - enalapril
+  - ramipril
+  - captopril
+  - benazepril
+  - fosinopril
+  - quinapril
+  - trandolapril
+  - perindopril
+  - losartan
+  - valsartan
+  - irbesartan
+  - olmesartan
+  - candesartan
+  - telmisartan
+  - azilsartan
+  nsaid_patterns:
+  - ibuprofen
+  - ketorolac
+  - naproxen
+  - indomethacin
+  - diclofenac
+  - celecoxib
+  - meloxicam
+  - piroxicam
+labs:
+  creatinine_patterns: creatinine
+

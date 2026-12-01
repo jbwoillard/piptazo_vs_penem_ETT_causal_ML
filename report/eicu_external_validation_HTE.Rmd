@@ -1,0 +1,342 @@
+---
+title: "Piperacillin-Tazobactam versus Meropenem and Acute Kidney Injury"
+subtitle: "External validation in eICU-CRD of the average effect and of the heterogeneity predicted by a frozen MIMIC-IV causal machine-learning model"
+date: "`r format(Sys.Date(), '%Y-%m-%d')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_depth: 2
+    number_sections: false
+    self_contained: true
+    css: v4_report.css
+bibliography: references_eicu.bib
+link-citations: true
+params:
+  main_only: false
+  log_path: "output_eicu/logs/inline_log_eicu.csv"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, dpi = 150)
+suppressPackageStartupMessages({ library(data.table); library(knitr); library(ggplot2) }); options(knitr.kable.NA = "")
+Sys.setenv(V4_OUT = "output_v4.1")
+invisible(lapply(sort(list.files("R/v4", pattern = "^v4_.*\\.R$", full.names = TRUE)), source))
+invisible(lapply(sort(list.files("R/v4.1", pattern = "^v41_.*\\.R$", full.names = TRUE)), source))
+invisible(lapply(sort(list.files("R/eicu", pattern = "^eicu_.*\\.R$", full.names = TRUE)), source))
+ig <- function(f) knitr::include_graphics(normalizePath(FIG_E(f)), rel_path = FALSE)
+kb <- function(x, caption, ...) kable(x, caption = caption, format.args = list(big.mark = ","), ...)
+
+# ---- Traced inline helpers: every number of the narrative text is emitted here from
+# results_eicu or an output table, logged, then recomputed by qa_inline_eicu() (R/eicu/eicu_70_report.R)
+.SEC <- "front"; sec <- function(s) { .SEC <<- s; "" }
+.LOG <- list()
+.emit <- function(source, key, field, fmt, scale = 1) {
+  v <- lookup_e(source, key)[[field]]
+  if (length(v) != 1 || is.na(v)) stop("value not found: ", source, " / ", jsonlite::toJSON(key, auto_unbox = TRUE), " / ", field)
+  out <- fmt_v4(v, fmt, scale)
+  .LOG[[length(.LOG) + 1]] <<- data.table(section = .SEC, source = source, ref = as.character(jsonlite::toJSON(key, auto_unbox = TRUE)), field = field, fmt = fmt, scale = scale, emitted = out)
+  out
+}
+RS <- function(s, n, field = "value", fmt = "%.1f", scale = 100) .emit("results_eicu", list(section = s, name = n), field, fmt, scale)
+rd_txt <- function(s, n) sprintf("%s percentage points (95%% CI %s to %s)", RS(s, n, "value", "%+.1f"), RS(s, n, "lo"), RS(s, n, "hi"))
+rd_s <- function(s, n) sprintf("%s (95%% CI %s to %s)", RS(s, n, "value", "%+.1f"), RS(s, n, "lo"), RS(s, n, "hi"))
+m3 <- function(s, n, fmt = "%.3f") sprintf("%s (95%% CI %s to %s)", RS(s, n, "value", fmt, 1), RS(s, n, "lo", fmt, 1), RS(s, n, "hi", fmt, 1))
+TV <- function(file, key, col, fmt = "%.1f", scale = 1) .emit(file, key, col, fmt, scale)
+tci <- function(file, key, est, lo, hi, fmt = "%.1f", scale = 100, sign = TRUE)
+  sprintf("%s (95%% CI %s to %s)", TV(file, key, est, if (sign) sub("%", "%+", fmt, fixed = TRUE) else fmt, scale), TV(file, key, lo, fmt, scale), TV(file, key, hi, fmt, scale))
+K <- function(n, fmt = "%.0f", scale = 1) .emit("key_numbers_eicu.csv", list(name = n), "value", fmt, scale)
+KC <- function(n) .emit("key_numbers_eicu.csv", list(name = n), "value", "count", 1)
+T3 <- function(a, col, fmt = "count", scale = 1) .emit("table3_eicu_outcomes_ate.csv", list(analysis = a), col, fmt, scale)
+txt_if <- function(cond, yes, no) if (isTRUE(cond)) yes else no   # text only, emits no number
+save_log <- function() fwrite(rbindlist(.LOG), if (grepl("^(/|[A-Za-z]:)", params$log_path)) params$log_path else OUT(params$log_path))   # relatif à OUTPUT_DIR
+
+# ---- Names of results rows and text flags (no number)
+A4 <- "phase4_ate"; PRIM <- "eICU primary: hospitals using both drugs | aki_icu7"; PRIM_A <- "eICU primary: hospitals using both drugs"
+MIMIC_ICU <- "MIMIC-IV, in ICU at T0, AKI censored at ICU discharge | aki_icu7"; MIMIC_B <- "MIMIC-IV population B, AKI by day 7 (v4 secondary analysis) | aki_d7_v31"
+HV <- "phase4_hte_validation"; DEC <- res_e()[section == "phase4_decision", details]
+A6B <- "phase6b_ate"; POOL_B <- "Pooled eICU + MIMIC-IV population B (AKI by day 7) (SAP 6.3)"; POOL_I <- "Pooled eICU + MIMIC-IV in ICU at T0 (AKI censored at ICU discharge) (SAP 6.3)"
+LGO <- "phase6b_pooled_lgo_meta"; LGO_B <- "MIMIC-IV population B (AKI by day 7)"
+PP1 <- "Sensitivity: per-protocol, IPCW (switch or stop; SAP S1)"; PP2 <- "Sensitivity: per-protocol, IPCW (switch only; SAP S1)"
+S3 <- "Sensitivity: hospitals with microbiology data (SAP S3)"; HAS_S3 <- nrow(res_e()[section == A6B & name == S3]) == 1L
+gml <- tab_e("etable_genericml_dr.csv"); BEST_E <- gml[analysis == "eICU", best][1]; BEST_P <- gml[analysis != "eICU", best][1]
+GK <- function(an, best, term) list(analysis = an, learner = best, term = term)
+ovl <- function(s_, n_) { r <- res_e()[section == s_ & name == n_]; r$lo <= 0 & r$hi >= 0 }
+lgo_inc0 <- all(vapply(c("adjusted_qini", "autoc"), function(m) ovl(LGO, paste(LGO_B, m, sep = " | ")), logical(1)))
+blp <- tab_e("etable_eicu_egfr_blp.csv"); blp_inc0 <- blp[term == "slope", lo <= 0 & hi >= 0]
+sens_hte <- tab_e("etable_eicu_sensitivity_hte.csv"); all_not_rep <- all(sens_hte$decision == "not replicated")
+```
+
+`r sec("summary")`
+
+# Summary
+
+**Question.** A causal machine-learning target trial emulation in MIMIC-IV estimated the effect of initiating piperacillin-tazobactam (PTZ) rather than meropenem on the 7-day risk of acute kidney injury (AKI), and a frozen individualized-treatment-effect model ranks patients by their predicted excess risk. Do the average effect and the predicted heterogeneity hold in an independent multicentre intensive care database?
+
+**Design.** External validation in the eICU Collaborative Research Database v2.0 [@pollard2018eicu], following a statistical analysis plan (SAP) deposited on OSF before any eICU outcome was read, with an amendment dated before unblinding. The MIMIC-IV X-learner was refitted on harmonized covariates, frozen with SHA-256 hashes and applied without refitting. All eICU analyses were clustered by hospital.
+
+**Average effect.** Among `r KC("n_population")` eligible first ICU stays in `r K("n_hospitals_population")` hospitals, the primary population was restricted to the `r K("n_hospitals_primary")` hospitals using both drugs (`r T3(PRIM_A, "n")` patients with evaluable AKI, `r T3(PRIM_A, "n_mero")` meropenem). The doubly robust risk difference of AKI within the ICU (up to day 7) was `r rd_txt(A4, PRIM)`, risk ratio `r T3(PRIM_A, "rr", "%.2f")`, compared with `r rd_s(A4, MIMIC_ICU)` in MIMIC-IV patients in the ICU at T0 with the same censored definition.
+
+**Heterogeneity.** Ranking performance of the frozen model in eICU: adjusted Qini coefficient `r m3(HV, "adjusted_qini", "%.4f")`, AUTOC `r m3(HV, "autoc", "%.4f")`, C-for-benefit `r RS(HV, "c_for_benefit", "value", "%.2f", 1)`. By the pre-specified rule, the heterogeneity found in MIMIC-IV was **`r DEC`**.
+
+`r sec("methods")`
+
+# Methods
+
+## Statistical analysis plan and deviations
+
+The SAP (`docs/SAP_external_validation_eICU.md`, version 0.1) was deposited on OSF on 2026-11-26 ([OSF DOI]). Amendment 0.2 (2026-11-27, committed before unblinding) resolved the items marked for verification in eICU and recorded nine deviations (B1-B9), all decided from outcome-blinded data (Table 4). Every eICU query went through a guard that refused outcome columns and read laboratory values only up to T0. Outcomes were extracted once, by a function that first wrote a time-stamped log containing the SAP commit, the decision rule, the MD5 of the patient identifiers and the verified hashes of the frozen models. Several SAP analyses (6.2 eGFR modifier, 6.3 pooled analysis, 6.4 AKI or death, sensitivity analyses S1 and S3, E-values) were omitted from the first analysis and run after the primary results were known, with the pre-specified methods; they are flagged as such (deviation P1). Analyses that are not in the SAP are reported in a separate section.
+
+## Data, eligible hospitals and emulation
+
+eICU-CRD contains ICU stays from US hospitals admitted in 2014-2015. Before looking at exposure, hospitals were eligible if at least 80% of their ICU stays had a non-cancelled medication order and a laboratory result (`r K("n_hospitals_eligible")` of `r K("n_hospitals_total")` hospitals; eTable 2). The target trial and its two emulations are specified in Table 1. eICU medication records are orders: most antibiotic orders carry no drug name and were classified from their HICL code (eTable 1). Time zero (T0) is the start of the first non-cancelled intravenous order of PTZ or meropenem during the ICU stay. The data before the hospital stay are not available, so the new-user criteria were verified on the observable look-back only: T0 fell within 6 h of ICU admission in `r K("pct_t0_6h_ptz")`% of PTZ and `r K("pct_t0_6h_mero")`% of meropenem initiators.
+
+```{r table1}
+t1 <- tab_e("table1_target_trial_mimic_eicu.csv")
+for (j in names(t1)) set(t1, j = j, value = gsub(" \\(timing and order entry, eTable A1\\)", " (timing and order entry in the MIMIC-IV report)", gsub("joint strategies as an additional analysis", "joint strategies as a sensitivity analysis (SAP S5)", t1[[j]])))
+kb(t1, "Table 1. Target trial, its emulation in MIMIC-IV (derivation) and in eICU (external validation)")
+```
+
+## Covariate harmonization and frozen model
+
+Each MIMIC-IV covariate was mapped to eICU with a window ending at T0 (eTable 3): `r K("n_identical")` were identical, `r K("n_approximated")` approximated (comorbidities from the current-stay history instead of prior-hospitalization codes; nephrotoxins from active orders), `r K("n_unavailable")` unavailable (culture sites, prior resistance, period) and `r K("n_constant")` constant (ICU at T0). The X-learner of the MIMIC-IV pipeline [@kunzel2019metalearners; @chen2016xgboost] was refitted once on the whole MIMIC-IV population B with the `r K("n_harmonized")` harmonized covariates, same procedure, hyperparameters and seed (deviation B1), together with a baseline-risk model (elastic net, predicted under meropenem) [@kent2020path]. Its design specification, the two effect models and the tertile and quintile thresholds of its out-of-fold MIMIC-IV predictions were saved and hashed before any eICU prediction; hashes were verified at each use (eTable 4 gives its MIMIC-IV performance). Two alternatives were frozen as sensitivity analyses: the full model of SAP v0.1 with unavailable covariates set to the MIMIC-IV reference, and a model restricted to the identical covariates.
+
+## Outcomes and censoring
+
+No creatinine is recorded after ICU discharge in eICU. The primary outcome was therefore AKI by the strict KDIGO creatinine criteria [@kdigo2012] (rise of at least 0.3 mg/dL within 48 h, or at least 1.5 times the baseline) within (T0; min(T0 + 7 d, ICU discharge)], dialysis counting as stage 3 (deviation B2). Patients without any creatinine or dialysis record after T0 were not evaluable. The same censored definition was recomputed in MIMIC-IV patients who were in the ICU at T0, the comparator pre-specified by the SAP. Discharge before day 7 was handled in sensitivity analyses by inverse probability of censoring weighting (IPCW) and by restriction to patients observed for at least 72 h. Secondary outcomes were stage 2-3 AKI, AKI or death by day 7, in-hospital death, persistent AKI (at least 48 h) and the change in creatinine from baseline to peak.
+
+## Estimation and clustered inference
+
+`r K("n_hospitals_zero_mero")` of `r K("n_hospitals_population")` hospitals never used meropenem, so their patients had no probability of receiving it. Following outcome-blinded diagnostics of hospital-grouped cross-fitting, the primary population was restricted to hospitals with at least one initiator of each drug, and nuisance models included hospital indicators with folds stratified on treatment (deviations B3-B5). The average treatment effect was estimated by augmented inverse probability weighting with SuperLearner [@vanderlaan2007superlearner] (logistic regression, elastic net, random forest; 5-fold cross-fitting; propensity scores bounded to [0.01; 0.99]). Confidence intervals used a cluster-robust influence-function variance (hospital) and were checked by a hospital-cluster bootstrap (1,000 replicates). Overlap weighting with a logistic propensity score [@li2018overlap] was the pre-specified reference.
+
+## Validation of heterogeneity and decision rule
+
+The frozen predicted effect served as a prioritization score, evaluated against doubly robust scores computed in eICU. The adjusted Qini coefficient and the AUTOC [@yadlowsky2024rate] were estimated with grf with hospital clusters, and the C-for-benefit [@vanklaveren2018cbenefit] with a pair bootstrap clustered by the hospital of the meropenem member. Calibration was assessed by the best linear projection of the doubly robust scores on the predicted effect (slope 1, calibrated; slope 0, no heterogeneity captured), by a continuous curve, and by group average treatment effects (GATES) in the MIMIC-IV tertiles (SAP) and quintiles (not in the SAP). **Decision rule (SAP 6.2, unchanged):** the heterogeneity is replicated if the 95% confidence intervals of the adjusted Qini coefficient and of the AUTOC both exclude 0 with positive estimates, not replicated if both include 0, and inconclusive otherwise. Baseline eGFR [@inker2021ckdepi] was the pre-specified modifier.
+
+## Secondary and sensitivity analyses of the SAP
+
+The pooled analysis (SAP 6.3) combined MIMIC-IV (as one centre) with the eICU hospitals grouped by US region. For each held-out group, the five candidate learners of the MIMIC-IV pipeline were compared on the other groups with the MIMIC-IV selection rule (50% adjusted Qini, 25% AUTOC, 25% C-for-benefit; hospital-grouped 5-fold cross-validation). The selected model was fitted on the other groups and evaluated once on the held-out group, and the metrics were combined by random-effects meta-analysis [@viechtbauer2010metafor]. It was run with MIMIC-IV population B and with MIMIC-IV patients in the ICU at T0. Sensitivity analyses were: per-protocol effect by artificial censoring at deviation with inverse-probability weights (S1); restriction to initiations at least 24 h after ICU admission (S2), and to at least 6 h (added, B8); restriction to hospitals with microbiology data (S3); multiple imputation (S4, m = 20); joint strategies with vancomycin (S5); the alternative frozen models; and E-values [@vanderweele2017evalue].
+
+## Additional analyses not in the SAP
+
+Internal eICU heterogeneity (five learners, leave-hospitals-out); generic machine-learning inference on doubly robust scores [@chernozhukov2025genericml; @semenova2021dml] (100 hospital-level splits; best linear predictor, GATES and classification analysis, CLAN); risk-based heterogeneity by quartile of the frozen baseline-risk model [@kent2020path]; effect curves by baseline eGFR (DR-learner [@kennedy2023drlearner]); a pooled depth-2 policy tree evaluated out of hospital [@athey2021policy] and a Bayesian causal forest [@hahn2020bcf]; and a random-effects meta-analysis of hospital-level effects.
+
+`r sec("results")`
+
+# Results
+
+## Population and positivity
+
+Figure 1 shows the study design and patient flow. The eICU population and MIMIC-IV B are compared in Table 2; a membership model separating the two databases had an area under the curve of `r TV("eicu_membership_auc.csv", list(metric = "membership_auc"), "value", "%.2f")`. Median follow-up in the ICU was `r K("median_followup_ptz", "%.0f")` h with PTZ and `r K("median_followup_mero", "%.0f")` h with meropenem; `r K("pct_discharged_ptz", "%.0f")`% and `r K("pct_discharged_mero", "%.0f")`% were discharged alive before day 7. The mean effect predicted by the frozen model was `r TV("eicu_tau_distribution.csv", list(db = "eICU"), "mean", "%.1f", 100)` percentage points in eICU and `r TV("eicu_tau_distribution.csv", list(db = "MIMIC-IV out-of-fold"), "mean", "%.1f", 100)` in MIMIC-IV, and `r K("pct_tertile1_eicu", "%.0f")`% of eICU patients fell in the lowest MIMIC-IV tertile (eFigure 1). The out-of-fold propensity score had an area under the curve of `r TV("eicu_positivity.csv", list(ps = "SuperLearner (nuisance, out-of-fold)"), "auc", "%.2f")`, with `r TV("eicu_positivity.csv", list(ps = "SuperLearner (nuisance, out-of-fold)"), "pct_outside_001_099", "%.2f")`% of scores outside [0.01; 0.99] (Figure 2).
+
+```{r fig1, fig.cap = "Figure 1. Study design. The MIMIC-IV model was refitted on harmonized covariates, frozen and hashed before any eICU prediction; eICU phases 0-3 were run blinded to outcomes, which were read once after a logged unblinding. AKI, acute kidney injury; BCF, Bayesian causal forest; DR, doubly robust; HTE, heterogeneity of treatment effect; MI, multiple imputation; PATH, predictive approaches to treatment effect heterogeneity.", out.width = "92%"}
+ig("fig1_eicu_study_design.png")
+```
+
+```{r table2}
+t2 <- tab_e("table2_eicu_vs_mimic.csv")
+kb(t2, "Table 2. Baseline characteristics in eICU (by arm) and in MIMIC-IV population B (all, and in the ICU at T0), with standardized mean differences (SMD) between arms in eICU and between databases. Continuous variables: median [interquartile range].")
+```
+
+```{r fig2, fig.cap = "Figure 2. Positivity and balance in eICU (population of eligible hospitals). A, mirror histograms of the out-of-fold propensity score. B, standardized mean differences before and after weighting; inverse probability weighting with the SuperLearner propensity score of the doubly robust estimator is shown first.", out.width = "75%"}
+ig("fig2_eicu_positivity_balance.png")
+```
+
+## Average treatment effect
+
+In the primary population, AKI occurred in `r T3(PRIM_A, "crude_risk_ptz", "%.1f", 100)`% of PTZ and `r T3(PRIM_A, "crude_risk_mero", "%.1f", 100)`% of meropenem initiators. The doubly robust risk difference was `r rd_txt(A4, PRIM)` (hospital-cluster bootstrap `r T3(PRIM_A, "rd_boot_lo", "%.1f", 100)` to `r T3(PRIM_A, "rd_boot_hi", "%.1f", 100)`), and the overlap-weighting reference gave `r rd_s("phase4_ow", "eICU primary OW reference (ATO)")` (Table 3). The estimate was `r rd_s(A4, MIMIC_ICU)` in MIMIC-IV patients in the ICU at T0 and `r rd_s(A4, MIMIC_B)` in MIMIC-IV population B. Secondary outcomes: stage 2-3 AKI, `r rd_s(A4, "Secondary: aki_stage23_icu7 | aki_stage23_icu7")`; persistent AKI, `r rd_s(A4, "Secondary: aki_persistent_48h | aki_persistent_48h")`; in-hospital death, `r rd_s(A4, "Secondary: death_inhosp | death_inhosp")`. In the pooled MIMIC-IV B and eICU analysis, the risk difference was `r rd_s(A6B, POOL_B)`. The E-value of the primary estimate was `r TV("etable_eicu_evalue.csv", list(analysis = PRIM_A), "evalue_point", "%.2f")` (`r TV("etable_eicu_evalue.csv", list(analysis = PRIM_A), "evalue_ci", "%.2f")` for the confidence limit).
+
+```{r table3}
+t3 <- rbind(tab_e("table3_eicu_outcomes_ate.csv"), tab_e("etable_eicu_sap_completion_ate.csv")[analysis %like% "AKI or death|Pooled"], fill = TRUE)
+f1 <- function(x) sprintf("%.1f", 100 * x)
+t3[, `Risk PTZ / meropenem, %` := fifelse(is.na(risk_ptz), "", paste(f1(risk_ptz), "/", f1(risk_mero)))]
+t3[, `Difference, pp (95% CI)` := fifelse(outcome %in% c("creat_change_peak", "bun_change_peak"), sprintf("%+.2f (%.2f to %.2f)", rd, rd_lo, rd_hi), sprintf("%+.1f (%s to %s)", 100 * rd, f1(rd_lo), f1(rd_hi)))]
+t3[, `Cluster bootstrap 95% CI` := fifelse(is.na(rd_boot_lo), "", fifelse(outcome %in% c("creat_change_peak", "bun_change_peak"), sprintf("%.2f to %.2f", rd_boot_lo, rd_boot_hi), paste(f1(rd_boot_lo), "to", f1(rd_boot_hi))))]
+t3[, `Risk ratio (95% CI)` := fifelse(is.na(rr), "", sprintf("%.2f (%.2f to %.2f)", rr, rr_lo, rr_hi))]
+t3[, Analysis := sub(" \\| .*$", "", analysis)]
+kb(t3[, .(Analysis, Outcome = outcome, N = n, `Meropenem, n` = n_mero, Hospitals = n_hospitals, `Risk PTZ / meropenem, %`, `Difference, pp (95% CI)`, `Cluster bootstrap 95% CI`, `Risk ratio (95% CI)`)],
+   "Table 3. Doubly robust effects of PTZ versus meropenem in eICU (clustered by hospital), in MIMIC-IV and in the pooled data. Creatinine and urea changes are in mg/dL. pp, percentage points; AKI within the ICU up to day 7 in eICU.")
+```
+
+## Validation of heterogeneity
+
+Figure 3 shows the pre-specified metrics. The adjusted Qini coefficient of the frozen model was `r m3(HV, "adjusted_qini", "%.4f")` and its AUTOC `r m3(HV, "autoc", "%.4f")`; the C-for-benefit was `r m3(HV, "c_for_benefit", "%.2f")`. The calibration slope was `r m3("phase4_calibration", "slope", "%.2f")`, and the doubly robust effects in the MIMIC-IV tertiles were `r RS("phase4_gates", "Tertiles (SAP) 1", "value", "%.1f")`, `r RS("phase4_gates", "Tertiles (SAP) 2", "value", "%.1f")` and `r RS("phase4_gates", "Tertiles (SAP) 3", "value", "%.1f")` percentage points. The pre-specified decision is **`r DEC`**. The projection of the doubly robust scores on baseline eGFR (pre-specified modifier) had a slope of `r tci("etable_eicu_egfr_blp.csv", list(term = "slope"), "estimate", "lo", "hi", "%.2f", 100)` percentage points per 10 mL/min/1.73 m2. `r txt_if(all_not_rep, "The conclusion was the same in all sensitivity analyses of the heterogeneity (look-back restrictions, hospitals with at least 5 initiators of each drug, alternative frozen models; eTable 10).", "The conclusion differed in at least one sensitivity analysis of the heterogeneity (eTable 10).")`
+
+In the pooled leave-centres-out analysis (SAP 6.3), the models selected without the held-out region gave a meta-analysed adjusted Qini coefficient of `r m3(LGO, paste(LGO_B, "adjusted_qini", sep = " | "), "%.4f")` and AUTOC `r m3(LGO, paste(LGO_B, "autoc", sep = " | "))` (eTable 8). `r txt_if(lgo_inc0, "Both intervals included 0.", "At least one interval excluded 0.")`
+
+```{r fig3, fig.cap = paste0("Figure 3. External validation of the frozen MIMIC-IV model in eICU (", T3(PRIM_A, "n"), " patients, ", T3(PRIM_A, "n_hospitals"), " hospitals). A, targeting operator characteristic (TOC) of the AUTOC, with hospital-clustered 95% CI. B, continuous calibration: doubly robust effect against the predicted effect (generalized additive model, hospital-cluster bootstrap band); dashed line, perfect calibration. C, group average treatment effects in the MIMIC-IV tertiles (SAP) and quintiles (not in the SAP)."), out.width = "100%"}
+ig("fig3_eicu_hte_validation.png")
+```
+
+## Sensitivity analyses
+
+Sensitivity analyses of the SAP (eTables 10-11): hospitals with at least 5 initiators of each drug, `r rd_s(A4, "Sensitivity: hospitals with >= 5 initiators of each drug | aki_icu7")`; all eligible hospitals, `r rd_s(A4, "Sensitivity: all eligible hospitals | aki_icu7")`; IPCW for ICU discharge, `r rd_s(A4, "Sensitivity: IPCW for ICU discharge | aki_icu7")`; multiple imputation, `r rd_s("phase6_ate", "Sensitivity: multiple imputation (m = 20) of lab_bun, lab_wbc, lab_platelets, lab_bilirubin, lab_lactate, lab_glucose, lab_bicarbonate, lab_sodium, lab_potassium")`; per-protocol, `r rd_s(A6B, PP1)`. Restricting to initiations with at least 24 h of look-back (SAP S2) kept `r TV("etable_eicu_sensitivity_ate.csv", list(analysis = "Sensitivity: >= 24 h of observable look-back before T0 (SAP S2)"), "n_mero", "count")` meropenem initiators and gave `r rd_s("phase6_ate", "Sensitivity: >= 24 h of observable look-back before T0 (SAP S2)")`. `r txt_if(HAS_S3, paste0("Restricting to hospitals with microbiology data (S3) gave ", rd_s(A6B, S3), "."), paste0("Only ", TV("eicu_s3_microbiology_hospitals.csv", list(), "n_hospitals", "count"), " primary hospitals had microbiology data (", TV("eicu_s3_microbiology_hospitals.csv", list(), "n_mero", "count"), " meropenem initiators), too few to estimate S3."))` Joint strategies with vancomycin are in eTable 7.
+
+`r sec("additional")`
+
+# Additional analyses not in the SAP
+
+These analyses were planned in amendment 0.2 (section C) but are not part of the SAP and are exploratory. For learners trained within eICU with leave-hospitals-out cross-fitting, the upper confidence limits of the adjusted Qini coefficient were at most `r K("internal_qini_max_hi", "%.4f")` across `r K("n_internal_learners")` learners (eTable 5). Generic machine-learning inference gave an adjusted p-value of the heterogeneity coefficient of `r K("gml_best_het_p_eicu", "%.2f")` in eICU and `r K("gml_best_het_p_pooled", "%.2f")` in the pooled data (eTable 6). The trend of the effect per quartile of baseline AKI risk was `r tci("etable_path_trend.csv", list(analysis = "eICU"), "slope_per_quartile", "lo", "hi")` percentage points in eICU; effect curves by baseline eGFR are in Figure 4. The pooled policy tree assigned meropenem to `r TV("etable_policytree_pooled.csv", list(), "pct_assigned_meropenem", "%.0f")`% of patients, with a gain over treating everyone with meropenem of `r tci("etable_policytree_pooled.csv", list(), "gain_vs_all_meropenem", "lo_vs_mero", "hi_vs_mero")` percentage points. The Bayesian causal forest gave posterior subgroup effects between `r K("bcf_min", "%.1f", 100)` and `r K("bcf_max", "%.1f", 100)` percentage points. The random-effects estimate of hospital-level effects was `r tci("etable_hospital_meta.csv", list(), "estimate", "lo", "hi")` percentage points across `r TV("etable_hospital_meta.csv", list(), "k", "count")` hospitals with at least 20 patients per arm; I2 `r TV("etable_hospital_meta.csv", list(), "I2", "%.0f")`% (eTable 9).
+
+```{r fig4, fig.cap = "Figure 4. Explaining heterogeneity (additional analyses, not in the SAP). A, doubly robust effect by quartile of the frozen baseline-risk model (predicted risk of AKI under meropenem), eICU and MIMIC-IV, hospital-clustered 95% CI. B, effect curves by baseline eGFR (DR-learner; hospital-cluster bootstrap bands). C, classification analysis (CLAN): difference in covariate means between the fifth of eICU patients with the largest and the smallest predicted effects (generic machine learning, best learner, median over 100 splits), in standard deviations.", out.width = "100%"}
+ig("fig4_eicu_explaining_heterogeneity.png")
+```
+
+`r sec("discussion")`
+
+# Interpretation
+
+The average effect in eICU (`r K("n_hospitals_primary")` hospitals), its comparison with MIMIC-IV and its sensitivity analyses are reported in Table 3 and in the supplement; the heterogeneity metrics of the frozen model, of its variants and of the additional approaches are reported in Figures 3 and 4 and in the supplement. By the pre-specified rule, the heterogeneity found in MIMIC-IV was **`r DEC`**.
+
+`r sec("limitations")`
+
+# Limitations
+
+First, eICU medication records are orders, not administrations; PTZ and meropenem were identified partly from HICL codes, and the per-protocol analysis relies on order stop times. Second, follow-up ends at ICU discharge, so the outcome is AKI in the ICU up to day 7, not the 7-day AKI of MIMIC-IV, and patients discharged from the ICU before day 7 are censored; the IPCW and 72-h analyses address but do not remove this difference. Third, comorbidities come from the current-stay history rather than prior-hospitalization codes, culture sites and prior resistance were unavailable, and the look-back before T0 is limited to the hospital stay, so prevalent users of ward-initiated antibiotics may have been included. Fourth, the populations differ (ICU-only, multicentre community and academic hospitals; Table 2), which may limit transport of a heterogeneity model even if the true heterogeneity were identical. Fifth, eICU covers 2014-2015, a narrower period than MIMIC-IV (2008-2019), and treatment was not randomized: residual confounding by indication, partly captured by hospital indicators, cannot be excluded. Finally, several SAP analyses were run after the primary results were known.
+
+`r sec("conclusion")`
+
+# Conclusion
+
+In ICU patients from `r K("n_hospitals_primary")` US hospitals, the doubly robust risk difference of AKI for PTZ versus meropenem was `r rd_txt(A4, PRIM)`.
+The heterogeneity predicted by the frozen MIMIC-IV model was `r DEC` by the pre-specified rule.
+
+```{r main-end}
+if (isTRUE(params$main_only)) { save_log(); knitr::knit_exit() }
+```
+
+`r sec("supplement")`
+
+# Supplement
+
+## Table 4. Deviations from the SAP
+
+```{r table4}
+kb(deviations_eicu()[, .(ID = id, Timing = timing, `SAP` = sap, `Analysis performed` = done)], "Table 4. Deviations from SAP v0.1: amendment v0.2 (B, before unblinding), plan decisions (D, before unblinding) and decisions after unblinding (P)")
+```
+
+## eTable 1. Drug classification in eICU
+
+```{r etable1}
+dd <- tab_e("eicu_drug_dictionary.csv")[drug_class %in% c("ptz", "meropenem", "carbapenem_other", "cefepime", "ceftazidime", "aztreonam", "vancomycin")]
+kb(dd[, .(`Order keys` = .N, `Keys classified by HICL code` = sum(class_source == "hicl"), `Intravenous keys` = sum(iv), Orders = sum(n_orders)), keyby = .(`Drug class` = drug_class)],
+   "eTable 1. Medication order keys (name, HICL code, route) classified as study drugs or other anti-pseudomonal beta-lactams; full dictionary written locally to output_eicu/tables/eicu_drug_dictionary.csv")
+```
+
+## eTable 2. Hospital coverage and population flow
+
+```{r etable2}
+cv <- tab_e("etable_hospital_coverage.csv")
+kb(data.table(`Hospitals` = nrow(cv), `Eligible (coverage rule)` = sum(cv$has_medication >= HOSP_COVERAGE_MIN_EICU & cv$has_lab >= HOSP_COVERAGE_MIN_EICU),
+              `With infusion data` = sum(cv$has_infusionDrug > 0), `With microbiology data` = sum(cv$has_microLab > 0), `With treatment data` = sum(cv$has_treatment > 0)),
+   "eTable 2a. Data coverage of eICU hospitals (share of ICU stays with at least one record)")
+kb(tab_e("eicu_population_flow.csv")[, .(Step = step, N = n, PTZ = n_ptz, Meropenem = n_mero)], "eTable 2b. Patient flow in eICU")
+kb(tab_e("eicu_counts_by_lookback.csv")[, .(`Minimum look-back, h` = lookback_min_h, N = n, PTZ = n_ptz, Meropenem = n_mero, Hospitals = hospitals)], "eTable 2c. Population by observable look-back before T0")
+```
+
+```{r efig-mero, fig.cap = "eFigure 2. Share of meropenem among eligible initiators, by hospital.", out.width = "55%"}
+ig("efig_eicu_meropenem_by_hospital.png")
+```
+
+## eTable 3. Covariate mapping between MIMIC-IV and eICU
+
+```{r etable3}
+kb(tab_e("covariate_mapping_mimic_eicu.csv")[, .(Covariate = label, `MIMIC-IV window` = mimic_window, Status = status, `eICU definition` = eicu_definition, `Window ends at T0` = eicu_window_ends_at_t0, `% missing eICU` = round(pct_missing_eicu, 1), `% missing MIMIC-IV` = round(pct_missing_mimic, 1))],
+   "eTable 3. Covariate mapping (identical, approximated, unavailable, constant)")
+```
+
+## eTable 4. Transported models in MIMIC-IV (out-of-fold) and frozen artefacts
+
+```{r etable4}
+pf <- tab_e("etable_transport_model_mimic_performance.csv")
+kb(pf[, .(Model = model, Metric = metric, Estimate = sprintf("%.3f (%.3f to %.3f)", estimate, lo, hi))], "eTable 4a. Performance of the transported X-learners in MIMIC-IV (5-fold cross-fitting)")
+kb(tab_e("etable_transport_model_mimic_calibration.csv")[, .(Model = model, Term = term, Estimate = sprintf("%.2f (%.2f to %.2f)", estimate, lo, hi))], "eTable 4b. Calibration in MIMIC-IV")
+kb(tab_e("etable_transport_model_correlations.csv"), "eTable 4c. Correlation of out-of-fold predictions between models", digits = 3)
+kb(fread(OUT(FROZEN_REL("SHA256SUMS.csv"))), "eTable 4d. Frozen artefacts (SHA-256, verified at each use)")
+kb(tab_e("eicu_out_of_support.csv")[!is.na(pct_outside), .(Covariate = var, `% below MIMIC-IV range` = round(pct_below, 2), `% above` = round(pct_above, 2))], "eTable 4e. eICU values outside the MIMIC-IV range")
+```
+
+```{r efig-tau, fig.cap = "eFigure 1. Predicted individualized effects of the frozen model in eICU and out-of-fold in MIMIC-IV.", out.width = "65%"}
+ig("efig_eicu_tau_distribution.png")
+```
+
+## eTable 5. Internal eICU heterogeneity (not in the SAP)
+
+```{r etable5}
+kb(tab_e("eicu_internal_hte_metrics.csv")[, .(Learner = model, Metric = metric, Estimate = sprintf("%.4f (%.4f to %.4f)", estimate, lo, hi))], "eTable 5. Five learners trained in eICU, leave-hospitals-out cross-fitting, metrics with the primary doubly robust scores")
+```
+
+## eTable 6. Generic machine-learning inference on doubly robust scores (not in the SAP)
+
+```{r etable6}
+kb(gml[, .(Data = analysis, Learner = learner, Term = term, Estimate = sprintf("%.4f (%.4f to %.4f)", estimate, lo, hi), `Adjusted p` = signif(p_adjusted, 2), Splits = splits, `% constant proxy` = pct_constant_proxy, Best = best)],
+   "eTable 6. Best linear predictor (BLP), GATES and CLAN; medians over hospital-level splits, adjusted p = min(1, 2 x median p). The GenericML package refuses propensity scores above 0.95; this version uses doubly robust scores")
+```
+
+## eTable 7. Joint strategies with vancomycin (SAP S5)
+
+```{r etable7}
+kb(tab_e("etable_vanco_groups_eicu.csv")[, .(Group = label, N = n, Events = events, `Risk, %` = round(100 * risk, 1))], "eTable 7a. Landmark population at T0 + 6 h")
+kb(tab_e("etable_vanco_joint_eicu.csv")[, .(Contrast = contrast, `Difference, pp (95% CI)` = sprintf("%+.1f (%.1f to %.1f)", 100 * rd, 100 * rd_lo, 100 * rd_hi), `Minimal detectable difference, pp` = round(100 * mde, 1))], "eTable 7b. Four-arm doubly robust contrasts (hospital-clustered)")
+```
+
+## eTable 8. Pooled MIMIC-IV + eICU analyses
+
+```{r etable8}
+lg <- tab_e("etable_pooled_lgo_metrics.csv")
+kb(lg[, .(Variant = variant, `Held-out group` = held_out, `Selected learner` = selected, N = n, Metric = metric, Estimate = sprintf("%.4f (%.4f to %.4f)", estimate, lo, hi))], "eTable 8a. Leave-centres-out validation (SAP 6.3): learner selected on the other groups, evaluated once on the held-out group")
+kb(tab_e("etable_pooled_lgo_meta.csv")[, .(Variant = variant, Metric = metric, Groups = k, Estimate = sprintf("%.4f (%.4f to %.4f)", estimate, lo, hi), `I2, %` = round(I2, 0))], "eTable 8b. Random-effects meta-analysis of the held-out metrics")
+kb(tab_e("etable_policytree_pooled.csv")[, .(`% assigned meropenem` = round(pct_assigned_meropenem, 1), `Gain vs PTZ for all, pp` = sprintf("%+.1f (%.1f to %.1f)", 100 * gain_vs_all_ptz, 100 * lo, 100 * hi), `Gain vs meropenem for all, pp` = sprintf("%+.1f (%.1f to %.1f)", 100 * gain_vs_all_meropenem, 100 * lo_vs_mero, 100 * hi_vs_mero))], "eTable 8c. Depth-2 policy tree, leave-hospitals-out evaluation (not in the SAP)")
+kb(tab_e("etable_bcf_pooled_subgroups.csv")[, .(Subgroup = subgroup, Level = level, N = n, `Posterior effect, pp (95% CrI)` = sprintf("%+.1f (%.1f to %.1f)", 100 * posterior_mean, 100 * lo, 100 * hi))], "eTable 8d. Bayesian causal forest, posterior subgroup effects (not in the SAP)")
+```
+
+## eTable 9. Heterogeneity between hospitals (not in the SAP)
+
+```{r etable9}
+kb(tab_e("etable_hospital_groups.csv")[, .(Grouping = grouping, Level = level, N = n, `Difference, pp (95% CI)` = sprintf("%+.1f (%.1f to %.1f)", 100 * rd, 100 * lo, 100 * hi))], "eTable 9. Doubly robust effect by hospital characteristics (hospital-clustered)")
+kb(tab_e("etable_path_risk_quartiles.csv")[, .(Data = analysis, Quartile = quartile, N = n, `Mean baseline risk, %` = round(100 * mean_baseline_risk, 1), `Difference, pp (95% CI)` = sprintf("%+.1f (%.1f to %.1f)", 100 * rd, 100 * rd_lo, 100 * rd_hi), `Risk ratio` = round(rr, 2))], "eTable 9b. Effect by quartile of the frozen baseline-risk model (PATH)")
+```
+
+```{r efig-forest, fig.cap = "eFigure 3. Hospital-level doubly robust effects (hospitals with at least 20 patients per arm); dashed line, random-effects estimate.", out.width = "60%"}
+ig("efig_eicu_hospital_forest.png")
+```
+
+## eTable 10. Sensitivity analyses
+
+```{r etable10}
+sa <- rbind(tab_e("etable_eicu_sensitivity_ate.csv"), tab_e("etable_eicu_sap_completion_ate.csv")[!analysis %like% "AKI or death|Pooled"], fill = TRUE)
+kb(sa[, .(Analysis = analysis, N = n, `Meropenem, n` = n_mero, Hospitals = n_hospitals, `Difference, pp (95% CI)` = sprintf("%+.1f (%.1f to %.1f)", 100 * rd, 100 * rd_lo, 100 * rd_hi))], "eTable 10a. Average effect: sensitivity analyses")
+f3 <- file.path(OUT_EICU, "tables", "etable_eicu_sap_completion_hte.csv")
+sh <- rbind(sens_hte, if (file.exists(f3)) fread(f3), fill = TRUE)
+kb(sh[, .(Model = model, Metric = metric, N = n, Hospitals = n_hospitals, Estimate = sprintf("%.4f (%.4f to %.4f)", estimate, lo, hi), Decision = decision)], "eTable 10b. Validation of heterogeneity: sensitivity analyses (SAP decision rule)")
+kb(tab_e("eicu_s3_microbiology_hospitals.csv")[, .(`Primary hospitals with microbiology data` = n_hospitals, Patients = n, `Meropenem initiators` = n_mero)], "eTable 10c. Sensitivity S3: hospitals with microbiology data (estimated only with at least 20 meropenem initiators in at least 2 hospitals)")
+kb(tab_e("etable_eicu_evalue.csv")[, .(Analysis = analysis, `Risk ratio` = round(rr, 2), `E-value (point)` = round(evalue_point, 2), `E-value (CI)` = round(evalue_ci, 2))], "eTable 10d. E-values")
+```
+
+## eTable 11. Per-protocol analysis (SAP S1)
+
+```{r etable11}
+kb(tab_e("etable_eicu_pp_censoring.csv"), "eTable 11a. Artificial censoring by arm and reason", digits = 1)
+kb(tab_e("etable_eicu_pp_weights.csv"), "eTable 11b. Distribution of the stabilized weights (person-intervals)", digits = 2)
+```
+
+## TARGET checklist
+
+```{r target}
+kb(target_checklist_eicu(), "TARGET checklist [@target2025]: location of each item in this report")
+```
+
+## Session information
+
+```{r session}
+si <- sessionInfo()
+pk <- c("data.table", "SuperLearner", "glmnet", "ranger", "grf", "xgboost", "mgcv", "metafor", "policytree", "bcf", "mice", "EValue", "sandwich", "lmtest", "duckdb")
+kb(data.table(Package = pk, Version = vapply(pk, function(p) tryCatch(as.character(utils::packageVersion(p)), error = function(e) "not installed"), character(1))),
+   paste0("R packages (", si$R.version$version.string, "; ", si$running, "; seed ", SEED_EICU, ")"))
+```
+
+```{r save-log}
+save_log()
+```
+
+# References

@@ -1,0 +1,17 @@
+# Copy this file to config/paths.yml (ignored by git) and replace the placeholders.
+# Each key can instead be given as an environment variable (shown in brackets).
+# The data are NOT distributed with this repository: download them yourself from
+# PhysioNet after credentialing and signing the data use agreements.
+
+# MIMIC-IV 3.1: folder that contains hosp/ and icu/            [MIMIC_DIR]
+mimic_dir: "/path/to/physionet.org/files/mimiciv/3.1"
+
+# MIMIC-IV-ED 2.2: folder that contains ed/                    [MIMIC_ED_DIR]
+mimic_ed_dir: "/path/to/physionet.org/files/mimic-iv-ed/2.2"
+
+# eICU-CRD 2.0: folder that contains patient.csv.gz, lab.csv.gz, ...   [EICU_DIR]
+eicu_dir: "/path/to/physionet.org/files/eicu-crd/2.0"
+
+# Local output folder (derived data, models, tables, figures, reports).  [OUTPUT_DIR]
+# Keep it outside the repository or rely on .gitignore; never publish its content.
+output_dir: "/path/to/local/output"

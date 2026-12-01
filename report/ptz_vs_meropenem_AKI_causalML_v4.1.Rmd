@@ -1,0 +1,365 @@
+---
+title: "Piperacillin-Tazobactam versus Meropenem and Acute Kidney Injury"
+subtitle: "A causal machine-learning target trial emulation in MIMIC-IV (v4.1, revised after internal review)"
+date: "`r format(Sys.Date(), '%Y-%m-%d')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_depth: 2
+    number_sections: false
+    self_contained: true
+    css: v4_report.css
+bibliography: references_v4.1.bib
+link-citations: true
+params:
+  main_only: false
+  log_path: "output_v4.1/logs/inline_log_v41.csv"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, dpi = 150)
+suppressPackageStartupMessages({ library(data.table); library(knitr) }); options(knitr.kable.NA = "")
+Sys.setenv(V4_OUT = "output_v4.1")
+invisible(lapply(sort(list.files("R/v4", pattern = "^v4_.*\\.R$", full.names = TRUE)), source))
+invisible(lapply(sort(list.files("R/v4.1", pattern = "^v41_.*\\.R$", full.names = TRUE)), source))
+rm_v4 <- tab_v41("results_master_v4.1.csv")
+tab <- tab_v41
+figp <- function(f) normalizePath(if (file.exists(FIG_V4(f))) FIG_V4(f) else file.path(OUT("output_v4"), "figures", f))
+ig <- function(x) knitr::include_graphics(x, rel_path = FALSE)
+
+# ---- Traced inline helpers: every number of the narrative text is emitted here,
+# logged, then recomputed independently by qa_inline_v41() (R/v4.1/v41_06_report.R)
+.SEC <- "front"; sec <- function(s) { .SEC <<- s; "" }
+.LOG <- list()
+.emit <- function(source, key, field, fmt, scale = 1) {
+  v <- if (source == "results_master") rm_v4[analysis_id == key][[field]] else {
+    t <- tab(source); for (kc in strsplit(strsplit(key, "&", fixed = TRUE)[[1]], "=", fixed = TRUE)) t <- t[as.character(get(kc[1])) == kc[2]]
+    t[[field]] }
+  if (length(v) != 1 || is.na(v)) stop("value not found: ", source, " / ", key, " / ", field)
+  out <- fmt_v4(v, fmt, scale)
+  .LOG[[length(.LOG) + 1]] <<- data.table(section = .SEC, source = source, ref = key, field = field, fmt = fmt, scale = scale, emitted = out)
+  out
+}
+R <- function(id, field, fmt = "%.1f", scale = 100) .emit("results_master", id, field, fmt, scale)
+rd_txt <- function(id) sprintf("%s percentage points (95%% CI %s to %s)", R(id, "rd", "%+.1f"), R(id, "rd_lo"), R(id, "rd_hi"))
+rd_s <- function(id) sprintf("%s (95%% CI %s to %s)", R(id, "rd", "%+.1f"), R(id, "rd_lo"), R(id, "rd_hi"))
+rr_txt <- function(id) sprintf("%s (95%% CI %s to %s)", R(id, "rr", "%.2f", 1), R(id, "rr_lo", "%.2f", 1), R(id, "rr_hi", "%.2f", 1))
+N <- function(id, field = "n") R(id, field, "count", 1)
+K <- function(key, fmt = "%.1f", scale = 1) .emit("key_numbers_v41.csv", paste0("name=", key), "value", fmt, scale)
+TV <- function(file, keycol, keyval, col, fmt = "%.1f", scale = 1) .emit(file, paste0(keycol, "=", keyval), col, fmt, scale)
+ci3 <- function(file, keycol, keyval, est, lo, hi, fmt = "%.3f", scale = 1)
+  sprintf("%s (95%% CI %s to %s)", TV(file, keycol, keyval, est, fmt, scale), TV(file, keycol, keyval, lo, fmt, scale), TV(file, keycol, keyval, hi, fmt, scale))
+txt_if <- function(cond, yes, no) if (isTRUE(cond)) yes else no   # text only, emits no number
+ord <- function(x) paste0(x, c("st", "nd", "rd", rep("th", 7))[as.integer(x)])  # suffix only
+save_log <- function() fwrite(rbindlist(.LOG), if (grepl("^(/|[A-Za-z]:)", params$log_path)) params$log_path else OUT(params$log_path))   # relatif à OUTPUT_DIR
+
+# ---- Text flags (no number)
+et3 <- tab("etable3_learner_selection_v4.csv"); SEL <- et3[selected == TRUE]
+rule <- tab("hte_interpretation_v4.csv")
+e4 <- tab("etable4_population_sensitivity_v4.csv")
+HK <- function(m) paste0(m, "&set=test&population=B&model=", SEL$model)
+BLP_EGFR <- "`eGFR (per 10 mL/min/1.73 m2)`"; BLP_ICU <- "`In ICU at T0`"
+excl0 <- function(id) { r <- rm_v4[analysis_id == id]; r$rd_lo > 0 | r$rd_hi < 0 }
+kb <- function(x, caption, ...) kable(x, caption = caption, format.args = list(big.mark = ","), ...)
+J6 <- function(c, e = "aipw_4arm") paste0("B_full_vanco_joint6h_", e, "_", c)
+J24 <- function(c, e = "aipw_4arm") paste0("B_full_vanco_joint24h_", e, "_", c)
+efd <- tab("efigD_tertile_estimators_v41.csv")
+mono <- function(e) { r <- efd[estimator == e][match(TERTILE_LEVELS_V4, tertile), rd]; all(diff(r) >= 0) }
+bench_nonmono <- !mono("crude") && !mono("ow")
+lit <- tab("etableE1_literature_v41.csv")
+```
+
+`r sec("summary")`
+
+# Summary
+
+**Question.** Among hospitalized adults starting empirical intravenous anti-pseudomonal therapy, does initiation of piperacillin-tazobactam (PTZ) rather than meropenem increase the 7-day risk of acute kidney injury (AKI)?
+
+**Design.** Target trial emulation in MIMIC-IV with a new-user, active-comparator design and one pre-specified population (B): first documented administration of PTZ or meropenem, no anti-pseudomonal beta-lactam in the previous 90 days, no intravenous antibacterial in the previous 48 h, with no limit on time from hospital arrival. The causal machine-learning pipeline replicates our previous study [@fromage2026]: a 70/30 derivation/test split, selection of an individualized-treatment-effect model among five candidates in the derivation set, and a single evaluation in a locked test set.
+
+**Primary result.** Population B included `r N("B_full_secondary")` patients (`r N("B_full_secondary", "n_ptz")` PTZ, `r N("B_full_secondary", "n_mero")` meropenem). In the held-out test set (`r N("B_test_primary")` patients), the doubly robust average treatment effect (DR ATE) of PTZ versus meropenem on AKI by day 7 was `r rd_txt("B_test_primary")`. Refitting the selected model in the full population gave `r rd_txt("B_full_secondary")`; across the ten estimators, point estimates ranged from `r K("rob_full_min", "%+.1f", 100)` to `r K("rob_full_max", "%+.1f", 100)` percentage points.
+
+**Heterogeneity.** The pre-specified rule concluded `r rule$conclusion` (`r N("B_test_primary", "n_mero")` meropenem initiators in the test set).
+
+`r sec("methods")`
+
+# Methods
+
+## Data and target trial
+
+We used MIMIC-IV 3.1 [@johnson2023mimic] and MIMIC-IV-ED 2.2 for emergency-department records. The target trial and its emulation are specified in Table 1, following the TARGET guideline [@target2025; @hernan2016target]. Time zero (T0) is the first documented intravenous administration of the study drug in the electronic medication administration record. Alternative eligibility definitions restricted by time from arrival were analysed as sensitivity analyses. The MIMIC-IV analyses were not pre-registered; they applied without modification a previously published causal machine-learning pipeline [@fromage2026], and the interpretation rule for heterogeneity was fixed before the locked test set was read (time-stamped log). An external validation in eICU is pre-specified in a statistical analysis plan to be registered before any extraction of eICU outcomes.
+
+**Vancomycin co-initiation.** Vancomycin was not part of the eligibility or assignment. Its co-initiation within 6 h of T0 was considered a component of the treatment strategy as delivered in practice; in population B, no patient received vancomycin in the 48 h before T0. Because co-initiation could differ between arms, we described the decision (time from the beta-lactam, order entry and new events before vancomycin; eTable 7) and estimated the effect under joint strategies with a 6-h grace period (PTZ with vs without vancomycin, meropenem with vs without vancomycin; eFigure 3 shows the causal assumptions). Joint strategies were emulated with a landmark at T0 + 6 h among patients alive, without AKI and without kidney replacement therapy, the outcome being AKI in (T0 + 6 h; T0 + 7 d] with the same definition. Effects were estimated in the full population by augmented inverse probability weighting with four arms (multinomial ridge propensity score, SuperLearner outcome model, 5-fold cross-fitting), standardized to the landmark population, with patient-bootstrap confidence intervals, and checked with the selected X-learner; the difference between the two risk differences measures the PTZ-by-vancomycin interaction. Sensitivity analyses used a 24-h window and landmark, and a naive adjustment for vancomycin co-initiation, which conditions on a post-T0 variable and is shown for comparison only.
+
+```{r table1}
+kb(tab("table1_target_trial_v41.csv"), "Table 1. Specification of the target trial and its emulation in MIMIC-IV")
+```
+
+## Covariates and missing data
+
+Thirty-two covariates were pre-specified and aligned on those of our previous study [@fromage2026]; every covariate is measured at or before T0, and its window is written in its label (Table 2). An automatic check verifies that no timestamp used to build a covariate is after T0. The `r K("n_covariates_constant", "%.0f")` covariates on antibacterials before T0 were constant in population B and dropped, leaving `r K("n_covariates", "%.0f")` covariates. Covariates with more than 50% missing values were to be excluded. Covariates with 5-50% missing values (lactate, `r K("pct_missing_lactate")`%; bilirubin, `r K("pct_missing_bilirubin")`%) were imputed with the derivation-set median and received a missingness indicator; the others were imputed without indicator (eTable 2). Multiple imputation and complete-case analysis are sensitivity analyses.
+
+## Causal machine-learning pipeline
+
+Population B was split once into a derivation set (70%) and a locked test set (30%), stratified by treatment and AKI (seed 42). Five individualized-treatment-effect models were compared in the derivation set by 5-fold cross-validation: penalized logistic regression with treatment-by-covariate interactions, causal forest [@athey2019grf], R-learner [@nie2021rlearner], X-learner and T-learner with XGBoost [@kunzel2019metalearners; @chen2016xgboost]. They were ranked by a pre-specified aggregate rule weighting the adjusted Qini coefficient 50%, the area under the targeting operator characteristic (AUTOC) 25% and the C-for-benefit 25% [@yadlowsky2024rate; @vanklaveren2018cbenefit]. The selected model and the nuisance models were fitted on the whole derivation set; their test-set predictions were saved, and the test outcomes were then read once, in a time-stamped log, to estimate the primary DR ATE (augmented inverse probability weighting, influence-function confidence interval) and the heterogeneity metrics with bootstrap confidence intervals. The selected model was then refitted in the full population with 5-fold cross-fitting (secondary analysis).
+
+Robustness to the estimator was examined with ten estimators, specified in eTable 11 (R package, nuisance models, cross-fitting and propensity-score bounds): among them, double machine learning used the DoubleML implementation of the interactive regression model with random-forest nuisance models [@chernozhukov2018dml; @bach2024doubleml], and targeted maximum likelihood estimation (TMLE) used SuperLearner initial estimates [@gruber2012tmle; @vanderlaan2007superlearner]; Bayesian additive regression trees and Bayesian causal forests were also used [@hill2011bart; @hahn2020bcf]. TMLE is sensitive to extreme propensity scores; SuperLearner propensity scores ranged from `r TV("ps_truncation_v41.csv", "set", "full", "min_ps_sl", "%.2f")` and `r TV("ps_truncation_v41.csv", "set", "full", "max_ps_sl", "%.2f")` in the full population, `r TV("ps_truncation_v41.csv", "set", "full", "pct_outside_001_099_sl", "%.1f")`% outside [0.01; 0.99] and `r TV("ps_truncation_v41.csv", "set", "full", "pct_outside_tmle_bound", "%.1f")`% beyond the default bound of the tmle package.
+
+**Propensity scores and weighting.** The primary estimator is augmented inverse probability weighting (AIPW), whose estimand is the average treatment effect (ATE) in population B. Its propensity score is a ridge-penalized logistic regression bounded to [0.01; 0.99]. Neither inverse probability weighting (IPW) nor overlap weighting is the adjustment used: AIPW combines the propensity score with outcome models and remains consistent if either is correctly specified. Balance after IPW for the ATE is therefore the relevant diagnostic and is shown first in Figure 4B, both with an unpenalized logistic propensity score and with the ridge propensity score used by the AIPW. Overlap weighting with an unpenalized logistic propensity score [@li2018overlap] is the classical reference of Figure 3; its estimand is the average effect in the overlap (equipoise) population (ATO), and it balances every covariate mean exactly.
+
+## Outcomes and multiplicity
+
+The primary outcome is AKI by day 7 according to the creatinine criteria of KDIGO [@kdigo2012], with a strict definition: a rise of at least 0.3 mg/dL against any value of the preceding 48 h, or a value at least 1.5 times the baseline (minimum over the 7 days before T0); kidney replacement therapy counts as stage 3. Secondary outcomes, estimated in the full population with the selected model and reported without p-values, are stage 2-3 AKI, AKI or death by day 7, in-hospital mortality, persistent AKI (at least 48 h), and the change in creatinine and in blood urea nitrogen from baseline to peak by day 7. Multiplicity is controlled by the hierarchy: one primary outcome, one primary analysis, and no adjustment of secondary analyses. The per-protocol effect (continuing the initial beta-lactam for at least 48 h without switching to another anti-pseudomonal beta-lactam within 7 days) was estimated by artificial censoring at deviation over 12-h intervals, with stabilized inverse-probability-of-treatment and censoring weights (censoring model with baseline and time-varying covariates: creatinine, vasopressor, ventilation, intensive care, culture and susceptibility results), truncated at the 1st and 99th percentiles, and patient-bootstrap confidence intervals.
+
+## Heterogeneity
+
+Pre-specified rule: if the confidence intervals of the adjusted Qini coefficient and of the AUTOC in the test set both include 0, there is no evidence of heterogeneity, the tertile figure is a calibration check and variable importance is reported in the supplement only. Test-set patients were grouped by tertile of predicted effect, with thresholds fixed on the out-of-fold predictions of the derivation set; crude and overlap-weighted differences by tertile are shown as calibration benchmarks (eFigure 4). The two pre-specified modifiers, examined by best linear projection of the doubly robust scores, were chosen on clinical grounds before any analysis: baseline estimated glomerular filtration rate [@inker2021ckdepi], because reduced kidney reserve is a major risk factor for AKI [@hsu2008ckdaki] and the excess of AKI reported with PTZ, mainly with vancomycin [@hammond2017vptz; @luther2018vptz; @rutter2017vptz], may be larger when reserve is low; and intensive care at T0, as a marker of severity and of exposure to other renal insults [@hoste2015akiepi]. Vancomycin before T0, initially considered as a third modifier, is zero by design in population B; vancomycin co-initiation is analysed as part of the strategy (joint strategies). Variables ranked highest in the variable importance of the selected model (eFigure 2) are data-driven, exploratory findings, not pre-specified modifiers.
+
+`r sec("results")`
+
+# Results
+
+## Cohort
+
+Figure 1 shows the flow of patients and the analysis pipeline. Population B included `r N("B_full_secondary")` patients; `r N("B_test_primary")` formed the test set. Baseline characteristics by arm are in Table 2 (maximum absolute standardized mean difference before weighting `r K("max_smd_raw", "%.2f")`). Vancomycin was co-initiated within 6 h of T0 in `r K("vanco_coinit_pct_ptz")`% of PTZ and `r K("vanco_coinit_pct_mero")`% of meropenem initiators. Timing of the vancomycin order: `r TV("vanco_sentences_v41.csv", "name", "pct_order_30", "value", "%.0f")`% of vancomycin co-initiations were ordered within 30 min of the beta-lactam order (`r TV("vanco_sentences_v41.csv", "name", "pct_order_60", "value", "%.0f")`% within 60 min), whereas a new event (microbiology result, vasopressor start or ICU transfer) preceded `r TV("vanco_sentences_v41.csv", "name", "pct_late_new_event", "value", "%.0f")`% of the vancomycin initiations started between 1 and 6 h (eTable 7).
+
+```{r fig1, fig.cap = "Figure 1. Patient flow and causal machine-learning pipeline. AKI, acute kidney injury; CV, cross-validation; DR ATE, doubly robust average treatment effect; ESRD, end-stage renal disease; IPCW, inverse probability of censoring weighting; ITE, individualized treatment effect; PTZ, piperacillin-tazobactam; RRT, renal replacement therapy.", out.width = "88%"}
+ig(figp("fig1_flow_pipeline_v41.png"))
+```
+
+```{r table2}
+t2 <- tab("table2_baseline_B_v41.csv")
+kb(t2[, .(Characteristic, Window, PTZ, Meropenem, `SMD unweighted`, `SMD IPW (ATE)`, `SMD overlap weights`, Note)],
+   paste("Table 2. Baseline characteristics of population B by arm, with standardized mean differences (SMD) before and after weighting (logistic propensity score).", readLines(tabpath_v41("table2_footnote_v41.txt"))))
+```
+
+## Positivity and balance
+
+Propensity-score distributions are shown in Figure 4A: out-of-fold area under the curve `r K("auc_full", "%.2f")` in the full population and `r K("auc_test", "%.2f")` in the test set, and an effective sample size of `r K("ess_mero_full", "%.0f")` meropenem initiators for inverse probability weights (`r K("ess_mero_test", "%.0f")` in the test set; eTable 1). After IPW for the ATE, the maximum absolute standardized mean difference of the model terms was `r K("max_smd_ipw", "%.3f")` with the logistic propensity score and `r K("max_smd_ipw_ridge", "%.3f")` with the ridge propensity score of the AIPW (whose outcome models address residual imbalance); overlap weights, which balance the means of the model terms exactly, gave `r K("max_smd_ow", "%.3f")` (Figure 4B).
+
+```{r fig4, fig.cap = FIG4_CAPTION_V41, out.width = "92%"}
+ig(figp("fig4_positivity_balance_v41.png"))
+```
+
+## Average treatment effect
+
+The selected model was `r SEL$label` (eTable 3). In the test set, AKI by day 7 occurred in `r N("B_test_primary", "events_ptz")` of `r N("B_test_primary", "n_ptz")` PTZ and `r N("B_test_primary", "events_mero")` of `r N("B_test_primary", "n_mero")` meropenem initiators; the DR risks were `r R("B_test_primary", "risk_ptz")`% and `r R("B_test_primary", "risk_mero")`%, and the DR ATE was `r rd_txt("B_test_primary")` (risk ratio `r rr_txt("B_test_primary")`). In the full population, the DR ATE was `r rd_txt("B_full_secondary")` (Table 3). Across the ten estimators, the point estimates ranged from `r K("rob_test_min", "%+.1f", 100)` to `r K("rob_test_max", "%+.1f", 100)` percentage points in the test set and from `r K("rob_full_min", "%+.1f", 100)` to `r K("rob_full_max", "%+.1f", 100)` in the full population. The overlap-weighting reference, which estimates the effect in the overlap population (ATO) rather than the ATE, gave `r rd_txt("B_full_ow_reference")` in the full population (Figure 3).
+
+```{r table3}
+kb(tab("table3_outcomes_v4.csv"), "Table 3. Primary and secondary outcomes (doubly robust average treatment effect, PTZ minus meropenem). Secondary outcomes are exploratory, full population, selected model; no p-values")
+```
+
+```{r fig3, fig.cap = paste0("Figure 3. Robustness of the average treatment effect on AKI by day 7 across ten estimators (specification in eTable 11). Red squares, held-out test set (", N("B_test_primary"), " patients; models fitted on the derivation set); blue circles, full population (", N("B_full_secondary"), " patients; 5-fold cross-fitting). The shaded band is the 95% CI of the primary analysis. The overlap-weighting row estimates the effect in the overlap population (classical reference)."), out.width = "85%"}
+ig(figp("fig3_estimator_robustness_v41.png"))
+```
+
+## Secondary outcomes
+
+Secondary outcomes (Table 3): stage 2-3 AKI, `r rd_txt("B_full_sec_aki_stage23_d7")`; in-hospital mortality, `r rd_txt("B_full_sec_death_inhosp")`; AKI or death by day 7, `r rd_txt("B_full_sec_aki_or_death_d7")`; persistent AKI, `r rd_txt("B_full_sec_aki_persistent_48h")`. The difference in creatinine change from baseline to peak was `r R("B_full_sec_creat_change_peak_d7", "rd", "%+.2f", 1)` mg/dL, 95% CI `r R("B_full_sec_creat_change_peak_d7", "rd_lo", "%.2f", 1)` to `r R("B_full_sec_creat_change_peak_d7", "rd_hi", "%.2f", 1)`) and in blood urea nitrogen `r R("B_full_sec_bun_change_peak_d7", "rd", "%+.2f", 1)` mg/dL, 95% CI `r R("B_full_sec_bun_change_peak_d7", "rd_lo", "%.2f", 1)` to `r R("B_full_sec_bun_change_peak_d7", "rd_hi", "%.2f", 1)`).
+
+## Joint strategies with vancomycin (exploratory)
+
+At the 6-h landmark (`r N(J6("interaction"))` patients), the risk difference of PTZ versus meropenem was `r rd_txt(J6("ptz_vs_mero"))` without vancomycin and `r rd_txt(J6("ptzv_vs_merov"))` with vancomycin; their difference was `r rd_txt(J6("interaction"))`, with a minimal detectable difference of `r TV("etableA_joint_strategies_v41.csv", "analysis_id", J6("interaction"), "mde", "%.1f", 100)` percentage points (eTable 8). The contrast with vancomycin rests on `r N(J6("ptzv_vs_merov"), "n_mero")` meropenem initiators with vancomycin. `r txt_if(!excl0(J24("ptz_vs_mero")) && excl0(J24("ptzv_vs_merov")), "With a 24-h window and landmark, which excludes all early AKI and classifies later vancomycin additions as co-initiation, the excess was confined to the strategies with vancomycin (eTable 9).", "Results with a 24-h window and landmark are in eTable 9.")` Adjusting naively for vancomycin co-initiation, which conditions on a post-T0 variable, gave `r rd_txt("B_full_vanco_naive_adjusted")`.
+
+## Heterogeneity
+
+In the test set, the adjusted Qini coefficient was `r TV("hte_metrics_v4.csv", "metric", HK("adjusted_qini"), "estimate", "%.3f")` (95% CI `r TV("hte_metrics_v4.csv", "metric", HK("adjusted_qini"), "lo", "%.5f")` to `r TV("hte_metrics_v4.csv", "metric", HK("adjusted_qini"), "hi", "%.3f")`; lower limit shown unrounded), the AUTOC `r ci3("hte_metrics_v4.csv", "metric", HK("autoc"), "estimate", "lo", "hi")` and the C-for-benefit `r ci3("hte_metrics_v4.csv", "metric", HK("c_for_benefit"), "estimate", "lo", "hi")`; under the pre-specified rule, applied to the unrounded limits, this is `r rule$conclusion`. Cross-validated metrics of the five candidate models in the derivation set are in eTable 3. The observed effects by tertile (Figure 2B) were `r rd_txt("B_test_tertile_1")`, `r rd_txt("B_test_tertile_2")` and `r rd_txt("B_test_tertile_3")` from the lowest to the highest predicted effect, with `r N("B_test_tertile_1", "events_mero")`, `r N("B_test_tertile_2", "events_mero")` and `r N("B_test_tertile_3", "events_mero")` meropenem events per tertile; `r txt_if(bench_nonmono, "crude and overlap-weighted differences were not monotonic (eFigure 4)", "crude and overlap-weighted differences are shown in eFigure 4")`. In the best linear projection, the coefficients of the pre-specified modifiers were `r ci3("hte_blp_v4.csv", "term", BLP_EGFR, "estimate", "lo", "hi", "%+.1f", 100)` percentage points per 10 mL/min/1.73 m² for eGFR and `r ci3("hte_blp_v4.csv", "term", BLP_ICU, "estimate", "lo", "hi", "%+.1f", 100)` percentage points for intensive care at T0. Variable importance is in eFigure 2.
+
+```{r fig2, fig.cap = paste0("Figure 2. Predicted individualized treatment effects and observed effects by tertile in the held-out test set (", N("B_test_primary"), " patients). A, predicted effects ranked in ascending order and coloured by tertile; thresholds fixed on the derivation set. B, observed doubly robust effect by tertile (large circles, 95% CI); crosses, mean predicted effect; small points, individual doubly robust pseudo-outcomes (", TV("hte_interpretation_v4.csv", "conclusion", rule$conclusion, "n_gamma_outside_plot", "%.0f"), " values beyond 100 percentage points are not shown)."), out.width = "95%"}
+ig(figp("fig2_hte_v4.png"))
+```
+
+## Sensitivity analyses
+
+`r txt_if(!any(e4$outside_B_ci), "Estimates in the populations restricted to initiation within 24 h (A) or 72 h (C) of arrival were consistent with those of population B (eTable 4, eFigure 1).", "Estimates in the populations restricted to initiation within 24 h (A) or 72 h (C) of arrival differed from those of population B (eTable 4, eFigure 1).")` With multiple imputation the full-population DR ATE was `r rd_txt("B_full_multiple_imputation")`. Under the per-protocol strategy emulated by artificial censoring with inverse-probability-of-censoring weights, the risk difference was `r rd_txt("B_full_pp_ipcw")`, and `r rd_txt("B_full_pp_ipcw_switch_only")` when only switches counted as deviations (eTables 5 and 10). E-values are in eTable 6.
+
+`r sec("discussion")`
+
+# Discussion
+
+Secondary outcomes by severity, blood urea nitrogen and mortality are in Table 3. No randomized trial has compared the renal effects of PTZ and meropenem: the MERINO trial does not report AKI in its abstract [@harris2018merino], and ACORN found no excess of stage 3 AKI or death with PTZ versus cefepime [@qian2023acorn]. Observational meta-analyses report higher odds of AKI with vancomycin plus PTZ than with vancomycin plus meropenem [@alshehri2022vptz; @alshehri2025vptz; @pan2024vptz]; a randomized trial using cystatin C is recruiting (NCT07556107; eTable 12). Prior resistance to third-generation cephalosporins was `r K("c3g_ratio", "%.0f")` times more frequent among meropenem than among PTZ initiators (eTable 13), and carbapenem use exerts selection pressure on resistance. The estimates apply to the population in which both choices were clinically plausible (population B).
+
+`r sec("limitations")`
+
+# Limitations
+
+First, the data come from a single academic centre and treatment was not randomized. Residual confounding by indication cannot be excluded. The E-value indicates that an unmeasured confounder would need to be associated with both treatment choice and AKI by a risk ratio of `r K("evalue_primary", "%.2f")` each to explain away the point estimate, but of only `r K("evalue_primary_ci", "%.2f")` to move the confidence interval of the primary estimate to include the null (on the risk-ratio scale, whose lower limit is `r K("rr_lo_primary", "%.3f")`); it quantifies the strength of confounding required, not whether such confounding exists. Second, the number of meropenem initiators in the test set (`r N("B_test_primary", "n_mero")`) limits the precision of the primary estimate and of the heterogeneity analysis. Third, AKI was defined by creatinine alone; urine output was not used, and the measurement of creatinine depends on clinical decisions. Fourth, a rise in creatinine without a rise in urea would be compatible with a pseudo-nephrotoxicity of PTZ through reduced tubular creatinine secretion, which this design cannot separate from a true loss of filtration. Fifth, comorbidities rely on codes from previous hospitalizations at the same centre and are under-ascertained. Sixth, vancomycin co-initiation is part of the strategies compared; the joint-strategy analysis assumes that vancomycin added within the grace period depends only on baseline covariates, an assumption examined with the order-entry data (eTable 7). Seventh, the per-protocol analysis assumes that no unmeasured determinant of early stopping or switching, such as de-escalation in less severe patients, is related to AKI.
+
+`r sec("conclusion")`
+
+# Conclusion
+
+In hospitalized adults starting empirical anti-pseudomonal therapy, the doubly robust risk difference of 7-day AKI for piperacillin-tazobactam versus meropenem was `r rd_txt("B_test_primary")` in the held-out test set.
+Across ten estimators, point estimates ranged from `r K("rob_full_min", "%+.1f", 100)` to `r K("rob_full_max", "%+.1f", 100)` percentage points in the full population.
+The pre-specified heterogeneity rule concluded `r rule$conclusion`.
+
+```{r main-end}
+if (isTRUE(params$main_only)) { save_log(); knitr::knit_exit() }
+```
+
+`r sec("supplement")`
+
+# Supplement
+
+## eTable 1. Sample sizes, positivity and expected precision, populations B, A and C
+
+```{r etable1}
+e1 <- tab("etable1_population_positivity_v4.csv")
+kb(e1[, .(Population = population, Set = set, `PS source` = ps_source, N = n, PTZ = n_ptz, Meropenem = n_meropenem,
+          `AUC of the PS` = round(auc_ps, 3), `% PS outside [0.01; 0.99]` = round(pct_ps_clipped, 2), `ESS PTZ (IPW)` = round(ess_ipw_ptz), `ESS meropenem (IPW)` = round(ess_ipw_meropenem),
+          `ESS meropenem (OW)` = round(ess_ow_meropenem), `Expected 95% CI half-width, pp` = round(expected_ci_halfwidth_pp, 1))],
+   "eTable 1. Computed before any outcome analysis; the expected half-width uses the AKI risk pooled across arms (blinded to arm)")
+```
+
+## eTable 2. Missing data
+
+```{r etable2}
+e2 <- tab("etable2_missing_data_v4.csv")
+kb(e2[, .(Covariate = label, Window = window, `% missing` = round(pct_missing, 1), `% missing, PTZ` = round(pct_missing_ptz, 1), `% missing, meropenem` = round(pct_missing_meropenem, 1), Decision = decision)],
+   "eTable 2. Missing values by covariate and arm, and decision (computed once in population B)")
+```
+
+## eTable 3. Candidate models (derivation set, 5-fold cross-validation)
+
+```{r etable3}
+f3 <- function(e, l, h) sprintf("%.4f (%.4f to %.4f)", e, l, h)
+kb(et3[, .(Model = label, `Adjusted Qini` = f3(estimate_adjusted_qini, lo_adjusted_qini, hi_adjusted_qini), AUTOC = f3(estimate_autoc, lo_autoc, hi_autoc),
+           `C-for-benefit` = f3(estimate_c_for_benefit, lo_c_for_benefit, hi_c_for_benefit), `Aggregate rank` = aggregate_rank, Selected = fifelse(selected, "yes", ""))],
+   "eTable 3. Metrics of the five candidate models; aggregate rank = 0.50 x rank(adjusted Qini) + 0.25 x rank(AUTOC) + 0.25 x rank(C-for-benefit)")
+```
+
+## eTable 4 and eFigure 1. Sensitivity to the definition of the eligible population
+
+```{r etable4}
+f4 <- function(e, l, h, s = 100, d = 1) sprintf(paste0("%+.", d, "f (%.", d, "f to %.", d, "f)"), s * e, s * l, s * h)
+kb(e4[, .(Population = population, N = n, `PTZ / meropenem` = paste(n_ptz, n_mero, sep = " / "), `AKI events, PTZ / meropenem` = paste(events_ptz, events_mero, sep = " / "),
+          `Test set, N` = n_test, `DR ATE, test, pp` = f4(rd_test, rd_test_lo, rd_test_hi), `DR ATE, full, pp` = f4(rd_full, rd_full_lo, rd_full_hi),
+          `Adjusted Qini, test` = f4(qini_test, qini_lo, qini_hi, 1, 3), `AUTOC, test` = f4(autoc_test, autoc_lo, autoc_hi, 1, 3))],
+   "eTable 4. Populations A and C use the covariates, missing-data rules and model class selected in B (no new selection), and the split of B")
+t1c <- tab("table1_condensed_populations_A_C_v4.csv")
+kb(dcast(t1c[!is.na(`SMD unweighted`)], Characteristic ~ population, value.var = c("SMD unweighted", "SMD overlap weights")),
+   "eTable 4 (continued). Condensed baseline balance in populations A and C: standardized mean differences before and after overlap weighting (logistic propensity score)")
+```
+
+```{r efig1, fig.cap = paste("eFigure 1.", EFIG1_LEGEND_V4, "Red squares, test set; blue circles, full population; shaded band, 95% CI of the primary analysis."), out.width = "75%"}
+ig(figp("efig1_population_sensitivity_v4.png"))
+```
+
+```{r efig1b, fig.cap = "eFigure 1 (continued). Mirror histograms of the propensity score in populations B, C and A.", out.width = "75%"}
+ig(figp("efig_ps_mirror_populations_v4.png"))
+```
+
+## eTable 5. Other sensitivity analyses (population B, full population)
+
+```{r etable5}
+e5 <- tab("etable5_other_sensitivity_v41.csv")
+kb(e5[, .(Analysis = description, N = n, `PTZ / meropenem` = paste(n_ptz, n_mero, sep = " / "), `Effect, pp` = f4(rd, rd_lo, rd_hi), `CI method` = ci_method)],
+   paste("eTable 5. Per-protocol analyses (artificial censoring and inverse-probability-of-censoring weights), multiple imputation and complete cases, compared with the secondary analysis. Note:",
+         readLines(tabpath_v41("etable5_note_v41.txt"))))
+```
+
+## eTable 6. E-values
+
+```{r etable6}
+kb(tab("etable6_evalues_v4.csv")[, lapply(.SD, function(x) if (is.numeric(x)) round(x, 2) else x)],
+   "eTable 6. E-values (risk-ratio scale) of the primary and secondary estimates [@vanderweele2017evalue]")
+```
+
+## eFigure 2. Variable importance of the selected model
+
+```{r efig2, fig.cap = "eFigure 2. Relative importance of the covariates in the effect models of the X-learner (XGBoost gain, weighted as in the prediction), fitted on the derivation set. Variables other than the pre-specified modifiers are data-driven and exploratory.", out.width = "75%"}
+ig(figp("efig2_variable_importance_v4.png"))
+```
+
+## eTable 7. Vancomycin co-initiation: timing, order entry and intervening events
+
+```{r etable7}
+tv <- tab("tab_vanco_timing_v41.csv")
+kb(tv[, .(Section = section, Item = item, `PTZ, n (%)` = PTZ, `Meropenem, n (%)` = meropenem, `Denominator, PTZ / meropenem` = paste(n_ptz, n_mero, sep = " / "))],
+   "eTable 7. Population B. Order times from the provider order entry (POE) record linked to the administration record (pharmacy entry time when the order time was missing); events between T0 and the first vancomycin dose for vancomycin started between 1 and 6 h")
+```
+
+## eFigure 3. Causal diagrams for vancomycin co-initiation
+
+```{r efig3, fig.cap = paste("eFigure 3. Two scenarios for vancomycin co-initiation.", DAG_LEGEND_V41), out.width = "70%"}
+ig(figp("efigA_vanco_dag_v41.png"))
+```
+
+## eTable 8. Joint strategies with vancomycin (landmark at T0 + 6 h; exploratory)
+
+```{r etable8}
+g <- tab("etableA_groups_v41.csv"); p <- tab("etableA_positivity_v41.csv")
+gg <- merge(g, p[, .(group, landmark_h, mean_ps, min_ps_members, pct_ps_below_clip_members, ess)], by = c("group", "landmark_h"))
+kb(gg[order(landmark_h, match(group, names(GROUPS_V41))), .(`Landmark, h` = landmark_h, Group = label, N = n, `AKI events` = events, `Crude risk, %` = round(100 * risk, 1),
+                                                          `Mean PS` = round(mean_ps, 3), `Minimum PS (members)` = round(min_ps_members, 3), `% PS < 0.01` = round(pct_ps_below_clip_members, 1), ESS = round(ess))],
+   "eTable 8. Groups defined on [T0; T0 + landmark]; four-arm multinomial propensity score (out-of-fold)")
+ej <- tab("etableA_joint_strategies_v41.csv")
+lab_e <- c(aipw_4arm = "AIPW, four arms (primary)", x_learner_4arm = "X-learner by pair, four-arm scores", aipw = "AIPW, pairwise subpopulation", x_learner = "X-learner, pairwise subpopulation")
+lab_c <- c(ptz_vs_mero = "PTZ alone vs meropenem alone", ptzv_vs_merov = "PTZ + vancomycin vs meropenem + vancomycin", interaction = "Difference (interaction)")
+kb(ej[order(landmark_h, match(estimator, names(lab_e)), match(contrast, names(lab_c))),
+      .(`Landmark, h` = landmark_h, Estimator = lab_e[estimator], Contrast = lab_c[contrast], N = n, `Events, PTZ / meropenem` = paste(events_ptz, events_mero, sep = " / "),
+        `Risk difference, pp` = f4(rd, rd_lo, rd_hi), `Minimal detectable difference, pp` = fifelse(is.na(mde), "", sprintf("%.1f", 100 * mde)), `CI method` = ci_method)],
+   "eTable 8 (continued). Risk differences under joint strategies; minimal detectable difference = 2.8 x influence-function standard error (80% power, two-sided 5% level)")
+```
+
+## eTable 9. Vancomycin: sensitivity to the definition
+
+```{r etable9}
+es9 <- tab("etableA_definition_sensitivity_v41.csv")
+kb(es9[, .(Analysis = description, N = n, `PTZ / meropenem` = paste(n_ptz, n_mero, sep = " / "), `Effect, pp` = f4(rd, rd_lo, rd_hi), `CI method` = ci_method)],
+   "eTable 9. Intention-to-treat secondary analysis, naive adjustment for vancomycin co-initiation (conditions on a post-T0 variable; shown for comparison only), and joint strategies with 6-h and 24-h windows")
+```
+
+## eTable 10. Per-protocol analysis: censoring and weights
+
+```{r etable10}
+kb(tab("etableB_pp_censoring_v41.csv")[, .(Variant = variant, Arm = treatment, N = n, Censored = censored, `% censored` = round(pct_censored, 1), Switch = censored_switch,
+                                         `Early stop` = censored_early_stop, `Median time to censoring, h` = round(median_h_to_censoring, 1))],
+   "eTable 10. Patients censored at deviation, by arm and reason")
+kb(tab("etableB_pp_weights_v41.csv")[, lapply(.SD, function(x) if (is.numeric(x)) round(x, 2) else x)],
+   "eTable 10 (continued). Distribution of the stabilized weights (inverse probability of treatment x censoring) over person-intervals, before (raw) and after truncation at the 1st and 99th percentiles")
+```
+
+## eTable 11. Specification of the ten estimators
+
+```{r etable11}
+es <- tab("etableC_estimator_specification_v41.csv")
+kb(es[, .(Estimator = label, `R package` = r_package, `Outcome models` = outcome_models, `Propensity score` = propensity_model, `Cross-fitting` = cross_fitting, `Average effect` = average_effect)],
+   "eTable 11. Estimators of Figure 3 [@chernozhukov2018dml; @bach2024doubleml; @gruber2012tmle; @vanderlaan2007superlearner]")
+```
+
+## eFigure 4. Effect by tertile: crude, overlap-weighted and doubly robust
+
+```{r efig4, fig.cap = paste("eFigure 4.", EFIGD_LEGEND_V41), out.width = "75%"}
+ig(figp("efigD_tertile_estimators_v41.png"))
+```
+
+## eTable 12. Literature
+
+```{r etable12}
+grp <- c(a = "Randomized, PTZ vs meropenem", b = "Randomized, PTZ vs another beta-lactam", c = "Observational and meta-analyses", d = "Ongoing")
+kb(lit[, .(Group = grp[group], Study = study, Identifier = id, Design = design, Comparison = comparison, `AKI definition` = aki_definition, Result = result)],
+   "eTable 12. Studies of PTZ versus meropenem (or other beta-lactams) and AKI. Content from PubMed abstracts and ClinicalTrials.gov records; every DOI and registry identifier verified")
+```
+
+## eTable 13. Microbiological and clinical context by arm
+
+```{r etable13}
+kb(tab("etableE2_micro_clinical_context_v41.csv"), "eTable 13. Population B; cultures and their results after T0 are descriptive (not covariates)")
+pa <- tab("etableE2_pathogens_v41.csv")
+kb(pa[, .(Arm = treatment, Organism = org_name, `Patients, n` = N, `% of the arm` = round(pct, 1))],
+   "eTable 13 (continued). Most frequent organisms in cultures drawn in [T0 - 24 h; T0 + 72 h], by arm (patients)")
+```
+
+## TARGET checklist
+
+```{r target}
+kb(target_checklist_v41(), "TARGET checklist [@target2025]: location of each item in this report")
+```
+
+```{r save-log}
+save_log()
+```
+
+# References
