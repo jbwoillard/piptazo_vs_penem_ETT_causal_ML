@@ -1,6 +1,8 @@
 # Note to the OSF registration: analyses run after unblinding (2026-11-28)
 
-**Registration:** SAP v0.1, deposited 2026-11-26 (DOI: to be completed). **Amendment v0.2:** dated 2026-11-27 10:00 (git commit 1b09c99). It was written before any eICU outcome was read.
+**Registration status (corrected 2026-12-08):** SAP v0.1 (2026-11-26) and its amendment v0.2 (2026-11-27 10:00, git commit 1b09c99) were written and committed to the project repository before the eICU outcomes were extracted. They were registered on OSF after the analyses had been performed and are provided for transparency; the validation should not be regarded as pre-registered. An earlier version of this note stated that SAP v0.1 had been deposited on OSF on 2026-11-26; that statement was inaccurate. The unblinding log (`output_eicu/logs/unblinding_log.txt`), written automatically at unblinding, repeats the inaccurate statement and is kept unchanged as part of the audit trail.
+
+**Additional change on review (2026-12-08):** the IPCW sensitivity analysis for ICU discharge was found to rely on a completeness indicator that depends on the outcome (every patient with AKI has complete follow-up); it is kept for transparency but no longer counted among the analyses supporting the average effect. A sensitivity analysis with nuisance models without lactate was added (not in the SAP). The pooled analysis with MIMIC-IV patients in the ICU at T0 is now presented first.
 
 **Unblinding:** 2026-11-27 13:28:40 CET. The unblinding log records the SAP commit, the decision rule, the MD5 of the patient identifiers and the verified SHA-256 hashes of the frozen models.
 

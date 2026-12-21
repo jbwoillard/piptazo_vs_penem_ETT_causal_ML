@@ -1,0 +1,108 @@
+---
+title: "Piperacillin-Tazobactam versus Meropenem and Acute Kidney Injury"
+subtitle: "Post hoc analyses requested during manuscript writing (not in the SAP)"
+date: "`r format(Sys.Date(), '%Y-%m-%d')`"
+output:
+  html_document:
+    theme: flatly
+    toc: false
+    number_sections: false
+    self_contained: true
+    css: v4_report.css
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, dpi = 150)
+suppressPackageStartupMessages({ library(data.table); library(knitr) }); options(knitr.kable.NA = "")
+source("R/paths.R"); OUTP <- OUT("output_posthoc"); P <- function(f) file.path(OUTP, f); C <- function(f) file.path(OUTP, "cache", f)
+kb <- function(x, caption, ...) kable(x, caption = caption, format.args = list(big.mark = ","), ...)
+f1 <- function(x, d = 1) formatC(x, format = "f", digits = d); pp <- function(x, d = 1) formatC(100 * x, format = "f", digits = d, flag = "+")
+ci <- function(e, l, h, d = 1, s = 100) sprintf("%s (%s to %s)", formatC(s * e, format = "f", digits = d), formatC(s * l, format = "f", digits = d), formatC(s * h, format = "f", digits = d))
+PS <- readRDS(C("plasmode_summary.rds")); T1 <- fread(P("posthoc_table1_plasmode_power.csv")); CH <- fread(P("posthoc_check16_reproduction.csv"))
+T2 <- fread(P("posthoc_table2_transport.csv")); TR <- readRDS(C("transport_results.rds")); T3 <- fread(P("posthoc_table3_creatinine_frequency.csv"))
+QA <- fread(P("posthoc_qa.csv")); RD <- readLines(C("transport_reading.txt"))
+dB <- TR$B$diag; dI <- TR$I$diag
+```
+
+<div class="alert alert-warning">**Post hoc, not in the SAP.** Three complementary analyses requested during manuscript writing. They use the populations already defined and do not modify any existing analysis: the frozen model, `results_master_v4.1`, `results_eicu` and every existing output table are unchanged (SHA-256 before and after, QA below).</div>
+
+## Purpose
+
+The manuscript is positioned as a methodological article. Three questions were left open by the main reports: (1) did eICU have the power to detect the heterogeneity predicted by the frozen MIMIC-IV model, without which "not replicated" cannot be interpreted; (2) is the gap between the average effects in MIMIC-IV (`r pp(T2[row == "(a)", ate][1])` percentage points) and eICU (`r pp(T2[row == "(d)", ate][1])`) explained by case-mix or by the different outcome measurement; (3) was creatinine measured more often in one arm (detection bias). Each analysis is reported once, with its method, parameters and seeds; no other analysis was run.
+
+## 1. Power of the external validation rule (plasmode simulation in eICU)
+
+**Design.** Population: eICU primary population (n = `r format(PS$n, big.mark = ",")`, `r PS$n_hosp` hospitals); covariates, treatment (PTZ = 1, meropenem = 0) and hospital as observed; only the outcome was simulated. Baseline risk $p_0(x) = \hat\mu(0, x)$: saved out-of-fold predictions of the SuperLearner outcome model of the primary AIPW. True effect $\tau(x)$ (risk difference): scenario 1, the frozen-model prediction $\hat\tau(x)$; scenario 2, $\bar\tau + s(\hat\tau(x) - \bar\tau)$ with $s$ = `r f1(PS$slope_source$value, 4)`, the out-of-fold calibration slope of the harmonized model in MIMIC-IV (source: `r PS$slope_source$source`); scenario 3 (null), $\tau(x) = \bar\tau$, the mean frozen prediction in eICU. Outcomes: $p_1 = p_0 + \tau$, $p_0$ and $p_1$ truncated to [0, 1], $Y \sim \text{Bernoulli}(p_T)$. Oracle: the AUTOC and Qini of the frozen model computed once with the realized $\tau$ in place of the doubly robust scores (zero in scenario 3). In each of `r max(T1$n_valid_replicates)` replicates per scenario the validation pipeline of the main analysis was rerun unchanged: outcome nuisances refitted (SuperLearner: logistic, elastic net, random forest; hospital indicators and eICU-specific variables; 5 folds stratified on treatment × simulated outcome), out-of-fold propensity score of the main analysis reused (treatment is unchanged), doubly robust scores, adjusted Qini and AUTOC (grf RATE, hospital-cluster bootstrap, `r T1$bootstrap_replicates_per_replicate[1]` replicates as in the main analysis), calibration slope (hospital-cluster robust SE), and the pre-specified decision function as coded, `decision_rule_eicu()` (`R/eicu/eicu_41_analysis.R`): *replicated* if the 95% CIs of the adjusted Qini and of the AUTOC both exclude 0 with positive estimates; *not replicated* if both include 0; otherwise *inconclusive*. Seeds: `RNGkind("L'Ecuyer-CMRG")`, replicate $r$ of scenario $s$ seeded with 20261218 + 1000$s$ + $r$.
+
+**Check before simulation.** With the observed outcomes, the wrapped pipeline reproduced exactly the doubly robust scores and every published metric (adjusted Qini `r f1(CH[quantity == "adjusted_qini estimate", reproduced], 4)`, AUTOC `r f1(CH[quantity == "autoc estimate", reproduced], 4)`, calibration slope `r f1(CH[quantity == "calibration slope estimate", reproduced], 2)`, decision *not replicated*; largest absolute difference `r formatC(max(CH$abs_diff, na.rm = TRUE), format = "e", digits = 1)`).
+
+```{r t1}
+t1 <- T1[, .(Scenario = description, `p1 truncated, %` = f1(pct_p1_truncated), `Realized tau, mean (SD), pp` = sprintf("%s (%s)", f1(100 * tau_realized_mean), f1(100 * tau_realized_sd)),
+             `Oracle AUTOC` = f1(oracle_autoc, 4), `Oracle Qini` = f1(oracle_qini, 4),
+             `Replicated, % (95% MC CI)` = sprintf("%s (%s to %s)", f1(pct_replicated), f1(pct_replicated_lo), f1(pct_replicated_hi)),
+             `Inconclusive, %` = f1(pct_inconclusive), `Not replicated, %` = f1(pct_not_replicated),
+             `Qini, mean (MC SD)` = sprintf("%s (%s)", f1(mean_qini, 4), f1(sd_qini, 4)), `AUTOC, mean (MC SD)` = sprintf("%s (%s)", f1(mean_autoc, 4), f1(sd_autoc, 4)),
+             `Slope, mean (MC SD)` = sprintf("%s (%s)", f1(mean_slope, 2), f1(sd_slope, 2)), `Valid replicates` = n_valid_replicates, `Bootstrap per replicate` = bootstrap_replicates_per_replicate)]
+kb(t1, "Table 1. Power of the external validation rule (post hoc, not in the SAP). MC, Monte Carlo (Wilson interval for the proportion replicated).")
+```
+
+```{r f1, fig.cap = "Figure 1. Distribution of the estimated AUTOC of the frozen model over the simulated replicates, by scenario. Solid line, oracle AUTOC; dashed line, AUTOC observed in eICU (post hoc, not in the SAP).", out.width = "100%"}
+knitr::include_graphics(normalizePath(file.path(OUTP, "figures", "posthoc_fig1_autoc_by_scenario.png")), rel_path = FALSE)
+```
+
+**Reading.** `r readLines(C("plasmode_reading.txt"))`
+
+## 2. Transport of the average effect from MIMIC-IV to eICU (Dahabreh et al., Stat Med 2020)
+
+**Design.** Target: the eICU primary population (n = `r format(dB$n_target, big.mark = ",")`); eICU outcomes are not used by the transport estimator. Sources: MIMIC-IV population B (n = `r format(dB$n_source, big.mark = ",")`, AKI by day 7) and MIMIC-IV patients in the ICU at T0 (n = `r dI$n_source`, AKI censored at ICU discharge, the eICU definition). Comparing the two sources separates case-mix from outcome definition. Covariates: the 27 columns of the frozen model (25 harmonized covariates and 2 missingness indicators), built with the frozen preprocessing (same imputation medians as `schema.json`) in every dataset. Nuisances (SuperLearner: logistic, elastic net, random forest; 5-fold cross-fitting): membership $p(x) = P(S = 1 \mid X)$ fitted on source and target stacked ($S$ = 1 eICU, one model per source); in the source, outcome models $\mu_a(x)$ and propensity score $e(x)$ (bounded to [0.01; 0.99]). The doubly robust (augmented) estimator for the target population [Dahabreh IJ, Robertson SE, Steingrimsson JA, Stuart EA, Hernán MA. Extending inferences from a randomized trial to a new target population. *Stat Med* 2020;39:1999-2014] implemented is
+
+$$\hat\psi_a = \frac{1}{n_T}\sum_{i=1}^{n}\Big[S_i\,\hat\mu_a(X_i) + (1-S_i)\,\mathbb{1}(A_i=a)\,w_a(X_i)\,\{Y_i-\hat\mu_a(X_i)\}\Big],\qquad w_a(x)=\frac{\hat p(x)/\{1-\hat p(x)\}}{\hat P(A=a\mid X=x,S=0)},$$
+
+with the effect $\hat\psi_1 - \hat\psi_0$; weights truncated at their 99th percentile among source patients (untruncated version also reported). Sensitivity: weighting only, $\hat\psi_a = \sum_{S=0,A=a} w_a Y / \sum_{S=0,A=a} w_a$. 95% CIs: empirical influence function (nuisances fixed; clusters = hospitals in the target, patients in the source), checked by a bootstrap of `r TR$B_requested` replicates (valid: `r TR$B$est$n_boot[1]` for population B, `r TR$I$est$n_boot[1]` for the ICU source) resampling source and target separately with every model refitted. Reference rows (a)-(d) isolate each component: (b) and the 27-column versions of (c) and (d) use the AIPW SuperLearner estimator of the eICU analysis (`aipw_eicu`) on the 27 columns.
+
+```{r t2}
+t2 <- T2[, .(Estimate = estimate, n, `Effect, pp (95% CI, influence function)` = ci(ate, lo, hi), `Bootstrap 95% CI` = fifelse(is.na(boot_lo), "", fifelse(!is.na(n_boot_impossible) & n_boot_impossible > 0L, sprintf("unstable (%d/%d replicates outside ±100 pp)", n_boot_impossible, TR$B_requested), sprintf("%s to %s", f1(100 * boot_lo), f1(100 * boot_hi)))),
+             ESS = fifelse(is.na(ess), "", sprintf("%s (%s%%)", f1(ess, 0), f1(ess_pct))), `Max weighted SMD` = fifelse(is.na(max_abs_smd_weighted), "", f1(max_abs_smd_weighted, 2)),
+             `Weight P99 / max` = fifelse(is.na(weight_p99), "", sprintf("%s / %s", f1(weight_p99, 1), f1(weight_max, 1))))]
+kb(t2, "Table 2. Transport of the average effect (post hoc, not in the SAP). Reference rows (a)-(d) first, then transported estimates. ESS, effective sample size of the source (% of the source). Unstable: some bootstrap replicates gave a risk difference outside ±100 pp (extreme untruncated weights), so no percentile interval is shown.")
+```
+
+```{r t2b}
+dg <- rbind(dB, dI)[, .(Source = source, `Membership AUC` = f1(membership_auc, 3), `Scores outside [0.01; 0.99], %` = f1(pct_scores_outside_001_099),
+                        `Weights truncated, %` = f1(pct_weights_truncated), `ESS truncated / untruncated` = sprintf("%s / %s", f1(ess_truncated, 0), f1(ess_untruncated, 0)),
+                        `Max SMD before / after IOW` = sprintf("%s / %s", f1(max_abs_smd_unweighted, 2), f1(max_abs_smd_iow, 2)))]
+kb(dg, "Table 2b. Transport diagnostics, by source (post hoc, not in the SAP).")
+wq <- rbind(TR$B$wq, TR$I$wq)[, .(Source = source, Weights = weights, P1 = f1(P1, 2), P25 = f1(P25, 2), P50 = f1(P50, 2), P75 = f1(P75, 2), P99 = f1(P99, 1), Max = f1(max, 1))]
+kb(wq, "Table 2c. Distribution of the transport weights among source patients (post hoc, not in the SAP).")
+top <- rbind(TR$B$smd, TR$I$smd)[order(source, -abs(smd_unweighted))][, head(.SD, 5), by = source][, .(Source = source, Column = term, `SMD before` = f1(smd_unweighted, 2), `SMD after IOW` = f1(smd_iow, 2))]
+kb(top, "Table 2d. Five largest standardized mean differences (MIMIC-IV minus eICU) before weighting, and after inverse-odds weighting (post hoc, not in the SAP).")
+```
+
+```{r f2, fig.cap = "Figure 2. A, out-of-fold membership scores, MIMIC-IV source (below) and eICU target (above), by source. B, distribution of the transport weights (log10). Histogram bins with 1 to 9 patients are not shown (post hoc, not in the SAP).", out.width = "100%"}
+knitr::include_graphics(normalizePath(file.path(OUTP, "figures", "posthoc_fig2_transport_overlap_weights.png")), rel_path = FALSE)
+```
+
+**Reading.** `r RD`
+
+## 3. Frequency of creatinine testing by arm (descriptive)
+
+**Design.** MIMIC-IV population B and the eICU primary population, by arm. Window of the primary outcome of each database: MIMIC-IV, (T0; T0 + 7 d] for the measurements of the hospitalization (the outcome computation applies no other bound, so observation stops at hospital discharge or death; follow-up = min(T0 + 7 d, discharge, death) - T0); eICU, (T0; min(T0 + 7 d, ICU discharge)], values 0.1-25 mg/dL as in the outcome. Measurements strictly after T0 up to the end of follow-up, duplicates at the same time excluded. IPW-weighted rows use the out-of-fold SuperLearner propensity score of the main analysis of each database (bounded to [0.01; 0.99]). Differences are descriptive, without test; cells with fewer than 10 patients would be shown as "< 10".
+
+```{r t3}
+kb(T3[, .(Database = database, Indicator = indicator, Statistic = statistic, PTZ, Meropenem = meropenem, `Difference (PTZ - meropenem)` = fifelse(is.na(difference_ptz_minus_meropenem), "", f1(difference_ptz_minus_meropenem, 2)))],
+   "Table 3. Creatinine testing in the outcome window, by arm (post hoc, not in the SAP). Median [IQR] unless stated; difference of medians, of percentages or of weighted means.")
+```
+
+**Reading.** `r readLines(C("creatinine_reading.txt"))`
+
+## Quality assurance
+
+```{r qa}
+kb(QA[, .(Check = check, Status = status, Details = details)], "Quality assurance (post hoc analyses, not in the SAP).")
+```
+
+## Session information
+
+```{r si, comment = ""}
+sessionInfo()
+```

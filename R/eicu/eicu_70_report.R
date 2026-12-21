@@ -75,15 +75,20 @@ deviations_eicu <- function() rbind(
              "Done as specified (Phase 6b); leave-hospitals-out policy tree and Bayesian causal forest added as additional analyses",
              "Reported as additional analyses not in the SAP", "Decision rule applied as pre-specified",
              "Harmonized covariate list from the eICU structure (no outcome); model frozen and hashed before any eICU prediction")),
-  data.table(id = paste0("P", 1:5), timing = "After unblinding",
+  data.table(id = paste0("P", 1:9), timing = "After unblinding",
     sap = c("SAP 6.2 (eGFR modifier), 6.3 (pooled analysis), 6.4 (AKI or death by day 7), S1 (per-protocol), S3 (hospitals with microbiology), E-values",
             "S1: per-protocol as in MIMIC v4.1", "6.3: pooled average effect with a database indicator and hospital clustering",
-            "Generic machine-learning inference (GenericML package)", "OSF registration DOI"),
+            "Generic machine-learning inference (GenericML package)", "SAP registered on OSF before the eICU outcomes were extracted",
+            "Sensitivity: IPCW for ICU discharge", "Missing data: rules of MIMIC-IV (no sensitivity analysis without lactate)", "6.3: pooled analysis with MIMIC-IV population B and with MIMIC-IV patients in the ICU at T0", "Not in the SAP"),
     done = c("Omitted from Phases 4-6 by error and run on 2026-11-28 with the pre-specified methods, after the primary results were known; S3 estimated only with at least 20 meropenem initiators in at least 2 hospitals (rule fixed at that time)",
              "Deviations defined from order start and stop offsets (no administration records); IPTW from the cross-fitted SuperLearner propensity score of the primary analysis; hospital-cluster bootstrap",
              "Database indicator entered as the MIMIC-IV hospital indicator; MIMIC-IV patients treated as independent clusters (single centre)",
              "Package refuses propensity scores above 0.95 (designed for randomized trials): doubly robust-score version implemented (additional analysis)",
-             "SAP v0.1 deposited on 2026-11-26 ([OSF DOI]); amendment v0.2 to be uploaded")))
+             "Not done: SAP v0.1 (2026-11-26) and amendment v0.2 (2026-11-27) were written and committed to the project repository before the eICU outcomes were extracted, and registered on OSF after the analyses had been performed (provided for transparency; the validation is not pre-registered)",
+             "Run as specified; on review (2026-12-08), completeness of follow-up was found to depend on the outcome (every patient with AKI is complete), so the assumption of the analysis is violated; kept for transparency, not counted among the sensitivity analyses supporting the average effect",
+             "Added on review (2026-12-08): nuisance models without lactate (missing in more than half of eICU patients); the frozen model is unchanged",
+             "On review (2026-12-08), the variant with MIMIC-IV patients in the ICU at T0, whose outcome has the same censored definition as in eICU, is presented first; both variants are reported",
+             "Post hoc analyses requested during manuscript writing: power of the external validation rule, transport of the ATE, creatinine testing frequency (reported separately, report posthoc_analyses; no analysis of this report modified)")))
 
 # --- Figure 1 : schéma d'étude -------------------------------------------------
 fig1_eicu_schema <- function(flow, kn, t3, hs) {
@@ -143,7 +148,7 @@ target_checklist_eicu <- function() {
   t[item == "14", location := "Sensitivity analyses; additional analyses; eTables 5-11"]
   t[item == "15", location := "Discussion; Conclusion"]
   t[item == "17", location := "To be completed by the authors (MIMIC-IV and eICU-CRD credentialed access)"]
-  t[item == "18", `:=`(location = "SAP deposited on OSF on 2026-11-26 ([OSF DOI]); amendment v0.2 dated before unblinding", status = "reported")]
+  t[item == "18", `:=`(location = "SAP v0.1 and amendment v0.2 committed to the repository before the eICU outcomes were extracted; registered on OSF after the analyses (not pre-registered); Methods and Table 4 (P5)", status = "reported")]
   t[item == "19", location := "Code in the project repository (run_eicu.R, R/eicu); data via PhysioNet"]
   t[]
 }
@@ -182,7 +187,7 @@ qa_inline_eicu <- function(log) {
   data.table(ok = all(!is.na(re) & re == log$emitted), n = nrow(log), n_mismatch = sum(is.na(re) | re != log$emitted))
 }
 
-PROTOCOL_NUMBERS_EICU <- union(PROTOCOL_NUMBERS_V4, c("80", "100", "200", "300", "1,000", "2014", "2015", "2013", "2023", "8", "9", "11", "13", "16", "28", "26", "27", "0.95", "0.05", "1.0", "2008", "6.1", "6.2", "6.3", "6.4", "6.5", "256", "0.2", "0.1", "000"))
+PROTOCOL_NUMBERS_EICU <- union(PROTOCOL_NUMBERS_V4, c("500", "3.92", "80", "100", "200", "300", "1,000", "2014", "2015", "2013", "2023", "8", "9", "11", "13", "16", "28", "26", "27", "0.95", "0.05", "1.0", "2008", "6.1", "6.2", "6.3", "6.4", "6.5", "256", "0.2", "0.1", "000"))
 qa_narrative_numbers_eicu <- function(rmd) {
   r <- qa_narrative_numbers_v4(rmd)
   bad <- setdiff(strsplit(r$not_allowed, ", ")[[1]], PROTOCOL_NUMBERS_EICU)

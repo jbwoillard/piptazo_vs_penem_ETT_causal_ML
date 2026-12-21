@@ -61,7 +61,7 @@ target_checklist_v41 <- function() {
   t[item == "7b", location := "Table 1; Methods (vancomycin co-initiation); eTables 7-9, eFigure 3 (timing, order entry, DAG, joint strategies)"]
   t[item == "7h.ii", location := "Supplement (eTables 4-10, eFigures 1 and 4)"]
   t[item == "15", location := "Discussion; Conclusion; eTable 12"]
-  t[item == "18", `:=`(location = "MIMIC-IV analyses not pre-registered (Methods); external validation plan registered on OSF ([OSF DOI]; docs/SAP_external_validation_eICU.md)", status = "reported")]
+  t[item == "18", `:=`(location = "MIMIC-IV analyses not pre-registered (Methods); eICU validation plan committed before the eICU outcomes were extracted and registered on OSF after the analyses (not pre-registered; separate report)", status = "reported")]
   t[item == "19", location := "Code in the project repository (run_all_v4.R, run_all_v4.1.R, R/v4, R/v4.1); data via PhysioNet"]
   t[]
 }
@@ -93,7 +93,8 @@ qa_inline_v41 <- function(log, rm) {
 
 # Constantes de protocole admises dans le texte narratif (v4 + v4.1 : fenêtres
 # de vancomycine et de landmark, intervalles de 12 h, percentiles de troncature)
-PROTOCOL_NUMBERS_V41 <- union(PROTOCOL_NUMBERS_V4, c("99", "200", "500", "1,000", "2004", "2008", "2015", "2022", "2023", "11", "8", "9", "13", "60"))
+PROTOCOL_NUMBERS_V41 <- union(PROTOCOL_NUMBERS_V4, c("99", "200", "500", "1,000", "2004", "2008", "2015", "2022", "2023", "11", "8", "9", "13", "60",
+                                                     "000"))   # « 1,000 » (constante de protocole : réplicats bootstrap)
 qa_narrative_numbers_v41 <- function(rmd) {
   r <- qa_narrative_numbers_v4(rmd)
   bad <- setdiff(strsplit(r$not_allowed, ", ")[[1]], PROTOCOL_NUMBERS_V41)

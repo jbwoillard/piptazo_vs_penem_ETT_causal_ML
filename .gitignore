@@ -32,6 +32,8 @@ config/paths.yml
 *.png
 *.pdf
 *.svg
+*.tif
+*.tiff
 *.log
 
 # Output, data and model folders (should live outside the repository anyway)

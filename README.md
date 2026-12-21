@@ -3,7 +3,8 @@
 This repository contains the analysis code of a **target trial emulation** comparing the initiation of **piperacillin-tazobactam (PTZ)** with **meropenem** on the risk of **acute kidney injury (AKI) by day 7** in hospitalized adults starting empirical anti-pseudomonal therapy.
 
 1. **Development (MIMIC-IV).** Causal machine-learning pipeline: doubly robust average treatment effect (DR ATE), selection of an individualized-treatment-effect (ITE) model, heterogeneity metrics, robustness and sensitivity analyses.
-2. **External validation (eICU-CRD).** Transport of the average effect and of the heterogeneity predicted by a frozen MIMIC-IV model, following a pre-registered statistical analysis plan (SAP), with outcomes kept blinded until the analysis plan was fixed.
+2. **External validation (eICU-CRD).** Transport of the average effect and of the heterogeneity predicted by a frozen MIMIC-IV model, following a statistical analysis plan (SAP) written and committed before the eICU outcomes were extracted, with outcomes kept blinded until the analysis plan was fixed. The SAP was registered on OSF after the analyses had been performed, so the validation is not pre-registered (see [`docs/SAP_eICU_note_post_unblinding.md`](docs/SAP_eICU_note_post_unblinding.md)).
+3. **Post hoc analyses (not in the SAP).** Power of the external validation rule (plasmode simulation in eICU), transport of the average effect from MIMIC-IV to eICU, and frequency of creatinine testing by arm.
 
 > **No data, outputs or trained models are included in this repository.** Everything is regenerated locally from your own credentialed PhysioNet access (see [Data access](#data-access--not-included-in-this-repository)).
 
@@ -25,7 +26,7 @@ flowchart TD
 ```
 
 - Reference method paper: Fromage Y, et al. *Pharm Res* 2026. doi:[10.1007/s11095-026-04239-5](https://doi.org/10.1007/s11095-026-04239-5).
-- Statistical analysis plan of the external validation (deposited on OSF): `[OSF DOI]`. The SAP and the note on the SAP analyses run after unblinding are in [`docs/`](docs/).
+- Statistical analysis plan of the external validation (registered on OSF after the analyses; not a pre-registration): `[OSF DOI]`. The SAP and the note on the SAP analyses run after unblinding are in [`docs/`](docs/).
 
 ---
 
@@ -96,6 +97,7 @@ Each key can be replaced by an environment variable: `MIMIC_DIR`, `MIMIC_ED_DIR`
 - **Key packages:** `grf`, `xgboost`, `SuperLearner`, `glmnet`, `ranger`, `DoubleML` (with `mlr3`, `mlr3learners`), `tmle`, `dbarts`, `bcf`, `policytree`, `metafor`, `mice`, `EValue`, `sandwich`, `survey`, `duckdb`, `arrow`, `data.table`, `ggplot2`, `rmarkdown`, `testthat`. Covariate balance and generic machine-learning inference are implemented in the project code; neither the `cobalt` nor the `GenericML` package is used for the main results.
 - **Optional:**
   - Google Chrome (`CHROME_PATH`) and `pdfinfo` (poppler), to count the pages of the main reports in the QA. The check is skipped if they are absent.
+  - `tiffinfo` (libtiff), for the QA of the article figures (`FA_STEP=qa`); the Arial font for the article figures.
   - Internet access, to verify DOIs (Crossref, doi.org) and registry identifiers (ClinicalTrials.gov) for the bibliographies. No data are sent: only reference identifiers.
 - **Indicative resources:**
   - These figures come from the original runs on an 11-core machine with 36 GB of RAM.
@@ -105,7 +107,7 @@ Each key can be replaced by an environment variable: `MIMIC_DIR`, `MIMIC_ED_DIR`
     - v4.1 phase A (vancomycin, bootstrap): about 70 min;
     - eICU phase 4 (B = 1,000): about 3 h;
     - eICU phase 6b: about 4 h.
-  - In total, count on roughly a day of computation.
+  - In total, count on roughly a day of computation, plus about 1.5 days for the post hoc analyses (plasmode simulation).
   - At least 32 GB of RAM is recommended: DuckDB reads `chartevents` and `labevents` directly from the `.csv.gz` files.
 
 ---
@@ -126,8 +128,10 @@ This builds the intermediate files read by the v4 pipeline in `<output_dir>/upst
 
 ```bash
 for p in 0 1 2 3 4 5 6; do V4_PHASE=$p Rscript run_all_v4.R; done
-for p in A B C D E F R; do V41_PHASE=$p Rscript run_all_v4.1.R; done
+for p in A B C D E F; do V41_PHASE=$p Rscript run_all_v4.1.R; done
 ```
+
+Phase R of `run_all_v4.1.R` (the MIMIC-IV report) is run after step 4, because the report reads tables and figures produced there.
 
 - **v4 phases:**
   - 0: population, covariates, split, positivity; no outcome by arm.
@@ -155,8 +159,9 @@ EICU_UNLOCK=1 EICU_PHASE=4 Rscript run_eicu.R                        # unblindin
 EICU_PHASE=5 Rscript run_eicu.R                                      # additional analyses (not in the SAP)
 EICU_PHASE=6 Rscript run_eicu.R                                      # sensitivity analyses
 EICU_UNLOCK=1 EICU_PHASE=6b Rscript run_eicu.R                       # remaining SAP analyses
-EICU_PHASE=7 Rscript run_eicu.R                                      # report, results_eicu.json, final QA
 ```
+
+Phase 7 (report, `results_eicu.json`, final QA) is run after step 4.
 
 - **Phase 2 builds the frozen model.**
   - It fits the transportable X-learner and the baseline-risk model on MIMIC-IV population B, with the harmonized covariates only.
@@ -173,9 +178,41 @@ EICU_PHASE=7 Rscript run_eicu.R                                      # report, r
   - Bootstrap sizes, splits and cores: `EICU_B`, `EICU_B_HTE`, `EICU_B5`, `EICU_BPP`, `EICU_SPLITS`, `EICU_MI_M`, `EICU_CORES`.
   - `EICU_DRYRUN=1` (phase 4) writes to a separate dry-run folder.
 
+### 4. Review responses, article figures, then the two main reports
+
+```bash
+EICU_UNLOCK=1 Rscript R/review_responses/ry_01_controls.R      # design matrices, missing data by arm, IPCW complete cases, look-back table
+EICU_UNLOCK=1 Rscript R/review_responses/ry_02_no_lactate.R    # sensitivity: eICU nuisance models without lactate (not in the SAP)
+Rscript R/review_responses/ry_03_report_inputs.R               # redrawn report figure and tables (no estimation)
+FA_STEP=figures Rscript run_figures_article.R                  # article figures (TIFF 600 dpi, PDF, PNG) and the PNG read by the reports
+FA_STEP=qa Rscript run_figures_article.R                       # figure QA
+V41_PHASE=R Rscript run_all_v4.1.R                             # MIMIC-IV report
+EICU_PHASE=7 Rscript run_eicu.R                                # eICU report, results_eicu.json, final QA
+```
+
+- Nothing in this step re-reads the MIMIC-IV test set: the article figures read saved objects only and check that the test-access log is unchanged.
+
+### 5. Post hoc analyses (not in the SAP)
+
+```bash
+PH_STEP=hash_before Rscript run_posthoc.R                      # SHA-256 of the existing results and frozen models
+EICU_UNLOCK=1 PH_STEP=check16 Rscript run_posthoc.R            # the wrapped pipeline reproduces the observed eICU metrics exactly
+EICU_UNLOCK=1 PH_STEP=pilot Rscript run_posthoc.R              # 5 replicates per scenario, time estimate
+EICU_UNLOCK=1 PH_STEP=transport Rscript run_posthoc.R          # transport of the ATE (Dahabreh et al. 2020), 200 bootstrap replicates
+EICU_UNLOCK=1 PH_STEP=plasmode Rscript run_posthoc.R           # plasmode power simulation, 3 scenarios x 500 replicates (resumable)
+EICU_UNLOCK=1 PH_STEP=creatinine Rscript run_posthoc.R         # creatinine testing frequency by arm
+EICU_UNLOCK=1 PH_STEP=eicu_table4 Rscript run_posthoc.R        # re-renders the eICU report and checks that no number changed
+EICU_UNLOCK=1 PH_STEP=report Rscript run_posthoc.R             # tables, figures, QA (hashes after), report posthoc_analyses.html
+```
+
+- The frozen model is never refitted, and no existing result is modified (SHA-256 before and after, in the QA).
+- Outputs contain aggregates only; cells with fewer than 10 patients are masked.
+- Settings: `PH_WORKERS` (parallel workers, default 10), `PH_REPS` (replicates per scenario, default 500), `PH_R` (RATE bootstrap replicates, default 1,000), `PH_B_TRANSPORT` (default 200).
+- Computing time with 10 workers: about 3 h for the transport and about 35 h for the plasmode simulation.
+
 ### Reports
 
-The two reports are rendered by `V41_PHASE=R` and `EICU_PHASE=7`, from `report/ptz_vs_meropenem_AKI_causalML_v4.1.Rmd` and `report/eicu_external_validation_HTE.Rmd`.
+The two main reports are rendered by `V41_PHASE=R` and `EICU_PHASE=7`, from `report/ptz_vs_meropenem_AKI_causalML_v4.1.Rmd` and `report/eicu_external_validation_HTE.Rmd`; the post hoc report by `PH_STEP=report`, from `report/posthoc_analyses.Rmd`.
 
 - Every number in the text comes from inline R code reading the local result tables. Each number is logged and recomputed by the QA.
 - The bibliographies `report/references_v4.1.bib` and `report/references_eicu.bib` are regenerated (and ignored by git).
@@ -197,6 +234,8 @@ rmarkdown::render("report/eicu_external_validation_HTE.Rmd", output_dir = file.p
   models_frozen/       frozen MIMIC-IV models, schema, thresholds, SHA256SUMS.csv
   data_eicu/           eICU derived data (blinded covariates, locked outcomes, predictions)
   output_eicu/         eICU tables, figures, results (results_eicu.json), logs (unblinding, model use)
+  output_figures_article/  article figures (TIFF, PDF, PNG), legends, figure QA
+  output_posthoc/      post hoc analyses: tables, figures, QA, cache, plasmode replicates
   reports/             rendered HTML reports
 ```
 
@@ -237,6 +276,9 @@ These are unit tests of the strict KDIGO definition on hand-coded synthetic crea
 | `run_all_v4.R` | Step 2a: MIMIC-IV development pipeline (phases 0–6) |
 | `run_all_v4.1.R` | Step 2b: v4.1 revisions and MIMIC-IV report (phases A–F, R) |
 | `run_eicu.R` | Step 3: eICU external validation and report (phases 0–7) |
+| `R/review_responses/` | Step 4: controls and sensitivity analysis added on internal review |
+| `run_figures_article.R`, `R/figures_article/` | Step 4: article figures |
+| `run_posthoc.R`, `R/posthoc/` | Step 5: post hoc analyses (not in the SAP) |
 | `R/paths.R` | Resolution of all local paths (config or environment variables) |
 | `R/upstream/` | Extraction and cohort functions inherited from v1–v3.2 |
 | `R/v4/` | MIMIC-IV functions: population, covariates, split, learners, HTE metrics, estimators, figures, report helpers |
