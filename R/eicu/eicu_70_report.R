@@ -84,7 +84,7 @@ deviations_eicu <- function() rbind(
              "Deviations defined from order start and stop offsets (no administration records); IPTW from the cross-fitted SuperLearner propensity score of the primary analysis; hospital-cluster bootstrap",
              "Database indicator entered as the MIMIC-IV hospital indicator; MIMIC-IV patients treated as independent clusters (single centre)",
              "Package refuses propensity scores above 0.95 (designed for randomized trials): doubly robust-score version implemented (additional analysis)",
-             "Not done: SAP v0.1 (2026-11-26) and amendment v0.2 (2026-11-27) were written and committed to the project repository before the eICU outcomes were extracted, and registered on OSF after the analyses had been performed (provided for transparency; the validation is not pre-registered)",
+             "Not done: SAP v0.1 (2026-11-26) and amendment v0.2 (2026-11-27) were written and committed to the project repository before the eICU outcomes were extracted, and registered on OSF (doi:10.17605/OSF.IO/CE7KV) after the analyses had been performed (provided for transparency; the validation is not pre-registered)",
              "Run as specified; on review (2026-12-08), completeness of follow-up was found to depend on the outcome (every patient with AKI is complete), so the assumption of the analysis is violated; kept for transparency, not counted among the sensitivity analyses supporting the average effect",
              "Added on review (2026-12-08): nuisance models without lactate (missing in more than half of eICU patients); the frozen model is unchanged",
              "On review (2026-12-08), the variant with MIMIC-IV patients in the ICU at T0, whose outcome has the same censored definition as in eICU, is presented first; both variants are reported",
@@ -148,7 +148,7 @@ target_checklist_eicu <- function() {
   t[item == "14", location := "Sensitivity analyses; additional analyses; eTables 5-11"]
   t[item == "15", location := "Discussion; Conclusion"]
   t[item == "17", location := "To be completed by the authors (MIMIC-IV and eICU-CRD credentialed access)"]
-  t[item == "18", `:=`(location = "SAP v0.1 and amendment v0.2 committed to the repository before the eICU outcomes were extracted; registered on OSF after the analyses (not pre-registered); Methods and Table 4 (P5)", status = "reported")]
+  t[item == "18", `:=`(location = "SAP v0.1 and amendment v0.2 committed to the repository before the eICU outcomes were extracted; registered on OSF (doi:10.17605/OSF.IO/CE7KV) after the analyses (not pre-registered); Methods and Table 4 (P5)", status = "reported")]
   t[item == "19", location := "Code in the project repository (run_eicu.R, R/eicu); data via PhysioNet"]
   t[]
 }

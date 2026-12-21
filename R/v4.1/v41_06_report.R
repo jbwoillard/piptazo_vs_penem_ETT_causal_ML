@@ -61,7 +61,7 @@ target_checklist_v41 <- function() {
   t[item == "7b", location := "Table 1; Methods (vancomycin co-initiation); eTables 7-9, eFigure 3 (timing, order entry, DAG, joint strategies)"]
   t[item == "7h.ii", location := "Supplement (eTables 4-10, eFigures 1 and 4)"]
   t[item == "15", location := "Discussion; Conclusion; eTable 12"]
-  t[item == "18", `:=`(location = "MIMIC-IV analyses not pre-registered (Methods); eICU validation plan committed before the eICU outcomes were extracted and registered on OSF after the analyses (not pre-registered; separate report)", status = "reported")]
+  t[item == "18", `:=`(location = "MIMIC-IV analyses not pre-registered (Methods); eICU validation plan committed before the eICU outcomes were extracted and registered on OSF (doi:10.17605/OSF.IO/CE7KV) after the analyses (not pre-registered; separate report)", status = "reported")]
   t[item == "19", location := "Code in the project repository (run_all_v4.R, run_all_v4.1.R, R/v4, R/v4.1); data via PhysioNet"]
   t[]
 }

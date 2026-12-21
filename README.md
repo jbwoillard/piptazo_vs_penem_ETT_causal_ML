@@ -26,7 +26,7 @@ flowchart TD
 ```
 
 - Reference method paper: Fromage Y, et al. *Pharm Res* 2026. doi:[10.1007/s11095-026-04239-5](https://doi.org/10.1007/s11095-026-04239-5).
-- Statistical analysis plan of the external validation (registered on OSF after the analyses; not a pre-registration): `[OSF DOI]`. The SAP and the note on the SAP analyses run after unblinding are in [`docs/`](docs/).
+- Statistical analysis plan of the external validation (registered on OSF after the analyses; not a pre-registration): [doi:10.17605/OSF.IO/CE7KV](https://doi.org/10.17605/OSF.IO/CE7KV). The SAP and the note on the SAP analyses run after unblinding are in [`docs/`](docs/).
 
 ---
 
@@ -296,7 +296,7 @@ These are unit tests of the strict KDIGO definition on hand-coded synthetic crea
 
 If you use this code, please cite:
 
-- Fromage Y, Codde C, Woillard JB. Piperacillin-tazobactam versus meropenem and acute kidney injury: causal machine-learning target trial emulation in MIMIC-IV with external validation in eICU-CRD. Manuscript in preparation. SAP: `[OSF DOI]`.
+- Fromage Y, Codde C, Woillard JB. Piperacillin-tazobactam versus meropenem and acute kidney injury: causal machine-learning target trial emulation in MIMIC-IV with external validation in eICU-CRD. Manuscript in preparation. SAP: [doi:10.17605/OSF.IO/CE7KV](https://doi.org/10.17605/OSF.IO/CE7KV).
 - Fromage Y, et al. *Pharm Res* 2026. doi:[10.1007/s11095-026-04239-5](https://doi.org/10.1007/s11095-026-04239-5) (method).
 - The databases: MIMIC-IV (Johnson AEW, et al. *Sci Data* 2023), MIMIC-IV-ED, eICU-CRD (Pollard TJ, et al. *Sci Data* 2018), and PhysioNet (Goldberger AL, et al. *Circulation* 2000), as required by their data use agreements.
 

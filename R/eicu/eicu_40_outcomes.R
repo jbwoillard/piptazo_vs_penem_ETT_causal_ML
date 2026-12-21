@@ -10,7 +10,7 @@ DECISION_RULE_EICU <- paste("SAP section 6.2 (unchanged in v0.2): replicated if 
                             "both exclude 0 with positive estimates; not replicated if both include 0; otherwise inconclusive. Calibration slope reported as supporting evidence.")
 PRIMARY_POPULATION_EICU <- "Hospitals with at least one initiator of each drug (SAP v0.2 B3)"
 
-unblind_eicu <- function(osf = Sys.getenv("EICU_OSF", "SAP v0.1 deposited on OSF [OSF DOI]")) {
+unblind_eicu <- function(osf = Sys.getenv("EICU_OSF", "SAP registered on OSF, doi:10.17605/OSF.IO/CE7KV")) {
   lf <- LOG_E("unblinding_log.txt")
   if (file.exists(lf)) stop("[eicu] outcomes already unblinded (", lf, "); analyses must read ", DAT_E("outcomes_locked.rds"))
   if (Sys.getenv("EICU_UNLOCK") != "1") stop("[eicu] EICU_UNLOCK=1 is required to unblind")
