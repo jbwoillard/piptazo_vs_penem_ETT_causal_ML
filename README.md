@@ -178,7 +178,7 @@ Phase 7 (report, `results_eicu.json`, final QA) is run after step 4.
   - Bootstrap sizes, splits and cores: `EICU_B`, `EICU_B_HTE`, `EICU_B5`, `EICU_BPP`, `EICU_SPLITS`, `EICU_MI_M`, `EICU_CORES`.
   - `EICU_DRYRUN=1` (phase 4) writes to a separate dry-run folder.
 
-### 4. Review responses, article figures, then the two main reports
+### 4. Internal review responses, article figures, then the two main reports
 
 ```bash
 EICU_UNLOCK=1 Rscript R/review_responses/ry_01_controls.R      # design matrices, missing data by arm, IPCW complete cases, look-back table
